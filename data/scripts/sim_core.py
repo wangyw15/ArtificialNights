@@ -24,6 +24,14 @@ RHODES_ISLAND_OPS = {
     "桃金娘", "极境", "卡缇", "米格鲁", "芬", "克洛丝", "炎熔", "芙蓉", "斑点", "史尔特尔",
 }
 
+# 已内置专属精细逻辑的预设干员；其他所有干员自动按 subProfessionId + blackboard 通用引擎仿真
+SPECIALIZED_OPS = {
+    "圣聆初雪", "艾雅法拉", "蕾缪安", "斩业星熊", "凯尔希·思衡托", "予愿安洁莉娜",
+    "丰川祥子", "白面鸮", "塞雷娅", "煌", "桃金娘", "极境", "德克萨斯", "讯使",
+    "灰烬", "能天使", "迷迭香", "末药", "闪灵", "卡缇", "史尔特尔",
+    "米格鲁", "星熊", "角峰", "芬", "斑点",
+}
+
 
 def load_ops_db(path=DEFAULT_OPS_DB):
     if not os.path.exists(path):
@@ -370,18 +378,24 @@ class OperatorInstance:
         return False
 
     def current_range(self):
-        if self.name in ("煌", "白面鸮", "凯尔希·思衡托", "予愿安洁莉娜", "艾雅法拉", "圣聆初雪") and self.sk_active:
-            return self.skill_range
+        if self.sk_active:
+            if self.name in ("煌", "白面鸮", "凯尔希·思衡托", "予愿安洁莉娜", "艾雅法拉", "圣聆初雪"):
+                return self.skill_range
+            if self.name not in SPECIALIZED_OPS and self.skill_range:
+                return self.skill_range
         return self.base_range
 
     def current_block(self):
         if not self.alive:
             return 0
-        if self.name in ("桃金娘", "极境") and self.sk_active:
+        if (self.name in ("桃金娘", "极境") or self.sub_prof == "bearer") and self.sk_active:
             return 0
         if self.name == "予愿安洁莉娜" and self.sk_active:
             return 0
-        return self.base_block
+        blk = self.base_block
+        if self.name not in SPECIALIZED_OPS and self.sk_active:
+            blk += int(self.bb.get("block_cnt", 0))
+        return max(0, blk)
 
     def eff_atk(self, ops_alive=None):
         mul = 1.0
@@ -424,6 +438,8 @@ class OperatorInstance:
             mul += self.bb.get("atk", 0.80)
         if self.name == "斑点" and self.skill_idx == 1 and self.sk_active:
             mul += self.bb.get("atk", 0.45)
+        if self.name not in SPECIALIZED_OPS and self.sk_active:
+            mul += float(self.bb.get("atk", 0.0))
         return self.base_atk * mul
 
     def eff_def(self, ops_alive=None):
@@ -456,6 +472,11 @@ class OperatorInstance:
                 mul += self.bb.get("def", 0.65)
             elif self.skill_idx == 2:
                 mul += self.bb.get("def", 0.21)
+        if self.name not in SPECIALIZED_OPS:
+            if self.sub_prof == "phalanx" and not self.sk_active:
+                mul += 2.0
+            if self.sk_active:
+                mul += float(self.bb.get("def", 0.0))
         return self.base_def * mul + flat
 
     def eff_res(self):
@@ -469,6 +490,11 @@ class OperatorInstance:
             res += 15.0
             if self.skill_idx == 2 and self.sk_active:
                 res += self.bb.get("magic_resistance", 80.0)
+        if self.name not in SPECIALIZED_OPS:
+            if self.sub_prof == "phalanx" and not self.sk_active:
+                res += 20.0
+            if self.sk_active:
+                res += float(self.bb.get("magic_resistance", 0.0))
         return res
 
     def eff_aspd(self, ops_alive):
@@ -477,6 +503,8 @@ class OperatorInstance:
             aspd += self.bb.get("attack_speed", 65.0)
         if self.name == "凯尔希·思衡托" and self.skill_idx == 1 and self.sk_active:
             aspd += self.bb.get("attack_speed", 35.0)
+        if self.name not in SPECIALIZED_OPS and self.sk_active:
+            aspd += float(self.bb.get("attack_speed", 0.0))
         if self.profession == "SNIPER":
             if any(o.name == "极境" and o.alive and o.sk_active for o in ops_alive):
                 aspd += 10.0
@@ -496,6 +524,8 @@ class OperatorInstance:
             bat += self.bb.get("base_attack_time", -1.1)
         if self.name == "迷迭香" and self.skill_idx == 2 and self.sk_active:
             bat += self.bb.get("base_attack_time", 0.5)
+        if self.name not in SPECIALIZED_OPS and self.sk_active:
+            bat += float(self.bb.get("base_attack_time", 0.0))
         return max(0.1, bat)
 
     def activate_skill(self):
@@ -819,7 +849,7 @@ def run_sim(
                                     if e2 in e2["blocked_by"].blocked:
                                         e2["blocked_by"].blocked.remove(e2)
                                     e2["blocked_by"] = None
-                if o.name in ("桃金娘", "极境") and o.skill_idx == 1:
+                if (o.name in ("桃金娘", "极境") and o.skill_idx == 1) or (o.name not in SPECIALIZED_OPS and o.sub_prof == "bearer" and o.dur > 0):
                     dp = min(99.0, dp + (o.bb.get("value", 14.0) / o.dur) * dt)
                 if o.dur > 0:
                     o.sk_rem -= dt
@@ -841,7 +871,15 @@ def run_sim(
                                 dp = min(99.0, dp + o.bb.get("cost", 9.0))
                                 o.sp = 0.0
                                 o.sk_activations += 1
-                            elif o.skill_type == "AUTO" and o.name not in ("塞雷娅", "艾雅法拉", "末药", "闪灵"):
+                            elif o.name not in SPECIALIZED_OPS and o.profession == "PIONEER" and o.dur == 0 and o.bb.get("cost", 0) > 0 and (o.skill_type == "AUTO" or o.skill_usage == 1):
+                                dp = min(99.0, dp + float(o.bb.get("cost", 0.0)))
+                                o.sp = 0.0
+                                o.sk_activations += 1
+                            elif o.name not in SPECIALIZED_OPS and o.dur == 0 and o.bb.get("hp_ratio", 0) > 0 and (o.skill_type == "AUTO" or o.skill_usage == 1):
+                                o.hp = min(o.max_hp, o.hp + o.max_hp * float(o.bb["hp_ratio"]))
+                                o.sp = 0.0
+                                o.sk_activations += 1
+                            elif o.skill_type == "AUTO" and o.name not in ("塞雷娅", "艾雅法拉", "末药", "闪灵") and not (o.name not in SPECIALIZED_OPS and o.dur == 0):
                                 o.activate_skill()
                             elif o.skill_type == "MANUAL" and o.skill_usage == 1:
                                 o.blind_delay += dt
@@ -1310,23 +1348,116 @@ def run_sim(
                     o.atk_cd = interval
                 continue
 
-            # Generic fallback
-            tgt = o.blocked[0] if o.blocked else None
-            if tgt is None:
-                cands = [
-                    e for e in visible_enemies
-                    if (o.position == "RANGED" or (e["motion"] == "WALK" and e["levitate_t"] <= 0))
-                    and (int(round(e["x"])), int(round(e["y"]))) in rng
-                ]
-                tgt = min(cands, key=lambda x: x["rem_dist"]) if cands else None
-            if tgt:
-                if o.profession == "CASTER":
-                    eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
-                    d = arts_dmg(atk_val, eres)
+            # Generic branch-aware fallback (supports any non-specialized operator via subProfessionId + blackboard)
+            if o.sub_prof == "bearer" and o.sk_active:
+                continue
+            if o.sub_prof == "phalanx" and not o.sk_active:
+                continue
+
+            if o.profession == "MEDIC":
+                injured = [a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6]
+                if injured:
+                    injured.sort(key=lambda a: a.hp / a.max_hp)
+                    base_cnt = 3 if o.sub_prof in ("ringhealer", "chainhealer") else 1
+                    extra_cnt = int(o.bb.get("attack@max_target", o.bb.get("max_target", 0))) if o.sk_active else 0
+                    heal_cnt = max(base_cnt, extra_cnt) if extra_cnt > 0 else base_cnt
+                    h_mul = float(o.bb.get("heal_scale", o.bb.get("atk_scale", 1.0))) if o.sk_active else 1.0
+                    for a in injured[:heal_cnt]:
+                        a.hp = min(a.max_hp, a.hp + atk_val * h_mul)
+                        o.heal_done += atk_val * h_mul
+                    o.atk_cd = interval
+                continue
+
+            can_hit_air = (o.position == "RANGED" or o.sub_prof == "lord")
+            in_r = [
+                e for e in visible_enemies
+                if (can_hit_air or (e["motion"] == "WALK" and e["levitate_t"] <= 0))
+                and (int(round(e["x"])), int(round(e["y"]))) in rng
+            ]
+            if not in_r and not o.blocked:
+                continue
+
+            # Determine targets by sub-profession
+            if o.sub_prof == "phalanx" and o.sk_active:
+                tgts = list(in_r)
+                is_ranged_hit = False
+            elif o.sub_prof == "centurion":
+                if o.blocked:
+                    tgts = list(o.blocked)
                 else:
-                    d = phys_dmg(atk_val, tgt["def"])
-                tgt["hp"] -= d
-                o.dmg_dealt += d
+                    in_r.sort(key=lambda x: x["rem_dist"])
+                    tgts = in_r[:max(1, o.current_block())]
+                is_ranged_hit = False
+            elif o.sub_prof == "fastshot":
+                fly = [e for e in in_r if e["motion"] == "FLY"]
+                pool = fly if fly else in_r
+                pool.sort(key=lambda x: x["rem_dist"])
+                max_t_cnt = int(o.bb.get("attack@max_target", o.bb.get("max_target", 1))) if o.sk_active else 1
+                tgts = pool[:max(1, max_t_cnt)]
+                is_ranged_hit = False
+            else:
+                if o.blocked:
+                    tgts = [o.blocked[0]]
+                    is_ranged_hit = False
+                else:
+                    in_r.sort(key=lambda x: x["rem_dist"])
+                    max_t_cnt = int(o.bb.get("attack@max_target", o.bb.get("max_target", 1))) if o.sk_active else 1
+                    tgts = in_r[:max(1, max_t_cnt)]
+                    is_ranged_hit = (o.sub_prof == "lord")
+
+            if tgts:
+                # Attack-recovery SP & auto power-strike
+                strike_scale = 1.0
+                strike_hits = 1
+                is_instant_strike = (o.dur == 0 or (o.dur < 0 and o.sp_cost <= 10))
+                if not o.sk_active and o.sp_type == "INCREASE_WHEN_ATTACK" and o.sp_cost > 0:
+                    o.sp = min(o.sp_cost, o.sp + 1.0)
+                    if o.sp >= o.sp_cost - 1e-9:
+                        if o.skill_type == "AUTO" and is_instant_strike:
+                            o.sp = 0.0
+                            o.sk_activations += 1
+                            strike_scale = float(o.bb.get("atk_scale", 1.0))
+                            strike_hits = max(1, int(o.bb.get("times", 1)))
+                        elif o.skill_type == "AUTO":
+                            o.activate_skill()
+                elif not o.sk_active and o.skill_type == "AUTO" and o.dur == 0 and o.sp >= o.sp_cost - 1e-9 and o.sp_cost > 0:
+                    o.sp = 0.0
+                    o.sk_activations += 1
+                    strike_scale = float(o.bb.get("atk_scale", 1.0))
+                    strike_hits = max(1, int(o.bb.get("times", 1)))
+                elif o.sk_active:
+                    strike_scale = float(o.bb.get("atk_scale", 1.0))
+                    strike_hits = max(1, int(o.bb.get("times", 1)))
+
+                is_arts = (
+                    o.profession == "CASTER"
+                    or o.sub_prof in ("slower", "artsfghter", "mystic", "chain", "phalanx", "splashcaster", "blastcaster")
+                    or (o.sub_prof == "artsprotector" and o.sk_active)
+                )
+                is_splash = o.sub_prof in ("splashcaster", "aoesniper", "siegesniper")
+                ranged_mul = 0.8 if is_ranged_hit else 1.0
+                eff_hit_atk = atk_val * ranged_mul * strike_scale
+
+                for tgt in tgts:
+                    for _ in range(strike_hits):
+                        if is_splash:
+                            for e2 in visible_enemies:
+                                if math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.1:
+                                    if is_arts:
+                                        eres = e2["res"] * (1.0 - (e2["res_debuff_val"] if e2["res_debuff_t"] > 0 else 0.0))
+                                        d = arts_dmg(eff_hit_atk, eres)
+                                    else:
+                                        d = phys_dmg(eff_hit_atk, e2["def"])
+                                    e2["hp"] -= d
+                                    o.dmg_dealt += d
+                        else:
+                            if is_arts:
+                                eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                                d = arts_dmg(eff_hit_atk, eres)
+                            else:
+                                d = phys_dmg(eff_hit_atk, tgt["def"])
+                            tgt["hp"] -= d
+                            o.dmg_dealt += d
                 o.atk_cd = interval
 
         # Clean dead enemies

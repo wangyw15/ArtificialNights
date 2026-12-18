@@ -111,10 +111,10 @@ ArtificialNights/
   - `data/homework.jsonc`：MAA 作业完整字段参考模板
   - `data/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
   - `data/mechanics_and_maa.md`：数据解析、坐标系、敌人/战斗机制与 MAA 避坑压测通用知识库
-  - `data/core_operators_guide.md`：核心高频干员（含 2025/2026 新/异格干员）固有机制、光环协同与 `skill_usage` 通用速查表
+  - `data/core_operators_guide.md`：部分常见特殊机制干员的 `skill_usage` 避坑与预设协同参考表（仅作参考，不限制选人）
   - `data/scripts/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`）
   - `data/scripts/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器
-  - `data/scripts/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（内置 20+ 核心干员精确模型）
+  - `data/scripts/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（支持全图鉴干员按职业分支 + `blackboard` 自动解析，并保留 20+ 预设干员精细模型与 `tick_hook` 扩展）
   - `data/scripts/validate_homework.py`：Step 4 通用 MAA 作业静态合规校验器（支持单文件或批量校验 `homework/`）
   - 运行脚本建议加 `-B`（`python -B ...`），避免在 `data/scripts/` 生成 `__pycache__`。
 - **`user/`（个人可变数据：本地路径配置、账号干员箱与派生缓存）**：
@@ -134,7 +134,7 @@ ArtificialNights/
    - 目标关卡（普通 + 突袭 `#f#`）完整 JSON、地图 ASCII（MAA 坐标）、地块类型、预置装置、所有敌人完整属性（含 `hpRecoveryPerSec`、`talentBlackboard`、`overwrittenData`、`damageType`、`rangeRadius`）、已翻转至 MAA 坐标的 `routes` 以及完整 `waves` 至 `temp/`。
    - 若 `user/Arknights_OperBox_Export.json` 有更新，自动重建 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（无变更则自动跳过并复用缓存）。
 2. 若读取外部游戏数据目录需要跳过沙箱，只将**单次只读提取命令**在沙箱外运行；后续全部时间轴分析、战斗模拟、作业校验均读取 `user/`、`data/` 与 `temp/` 文件在沙箱内完成。
-3. **强制纪律**：配队前必须参考 `data/core_operators_guide.md` 并核对 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中的真实游戏数据，绝不凭内置记忆臆测。
+3. **强制纪律**：配队前必须以 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中当前账号的真实高练度干员为第一依据，绝不凭内置记忆臆测，也不局限或偏向于 `data/core_operators_guide.md` 中的预设干员名单（该文档仅作特殊机制与预设协同参考）。
 
 ### Step 2：关卡波次、咽喉与仇恨分析
 1. 运行 `python -B data/scripts/analyze_stage.py temp/level_<xxx>.json temp/enemies_<xxx>.json`，统计总敌人数、分路构成、高流量咽喉以及各波敌人到达关键咽喉与蓝门的时刻。
@@ -143,9 +143,9 @@ ArtificialNights/
 
 ### Step 3：配队设计与离散时间战斗模拟
 1. 配队策略：
-   - 尽量选择练度较高的干员，优先构建**摆完挂机（`SkillDaemon`）**阵型，避免依赖极限卡轴或脆弱手操。
+   - **以当前账号干员箱实际高练度干员为优先**，结合关卡敌人抗性/护甲/空中/机制需求自由选人，优先构建**摆完挂机（`SkillDaemon`）**阵型，避免依赖极限卡轴或脆弱手操。
    - 尽量让一套阵型**同时通关普通与突袭（`difficulty: 3`）**（兼顾突袭的部署上限变化或敌方强化）。
-   - 善用 `data/core_operators_guide.md` 中验证过的光环与机制协同（如德克萨斯初始费天赋、桃金娘/极境双投锋、白面鸮 +0.3/s 技力光环、艾雅法拉 +14% 术师攻击、予愿安洁莉娜 +13% 起飞攻击、丰川祥子范围内 +12 攻速、塞雷娅 S2 大范围自动群奶、斩业星熊 S1 永续反伤等）。
+   - `data/core_operators_guide.md` 中保留的预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
 2. 在 `temp/` 中直接导入 `data/scripts/sim_core.py`（仅按需补充本关突袭词条 `enemy_modifier` 或特殊机制回调），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测。
 3. **四档及延迟压测标准**：同时仿真 **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（并叠加 `action_lag`、`click_delay` 与等长路径平局分歧），全部达到 **100% 击杀、0 漏怪、0 阵亡** 且不依赖一次性复活/锁血兜底；若任何一档失败，调整站位、顺序或配队复测直到全过。
 
