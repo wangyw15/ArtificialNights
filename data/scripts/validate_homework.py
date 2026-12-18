@@ -73,6 +73,8 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             continue
         sk_list = [s for s in odata["skills"] if s["index"] == sk_i]
         if not sk_list:
+            if not odata["skills"] and su == 0:
+                continue
             errors.append(f"Oper {nm} has no skill S{sk_i}")
             continue
         sk = sk_list[0]
@@ -84,6 +86,7 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             warnings.append(f"丰川祥子 S2 skill_usage={su}; if keeping default Piano mode, use 0")
 
     lv = None
+    lv_cm = None
     char_limits = []
     if level_path:
         with open(level_path, encoding="utf-8") as f:
@@ -99,6 +102,28 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
     rows = len(grid) if grid else None
     cols = len(grid[0]) if grid else None
     strict_limit = min((lim for _, lim in char_limits), default=None)
+
+    # Parse global_forbid_location runes (Unity (row,col) -> MAA (col, rows-1-row))
+    forbidden_tiles = set()
+    diff = hw.get("difficulty", 3)
+    if rows is not None:
+        import re
+        for src_lv in (lv, lv_cm):
+            if not src_lv:
+                continue
+            for rune in (src_lv.get("runes") or []):
+                if rune.get("key") != "global_forbid_location":
+                    continue
+                mask = rune.get("difficultyMask", "ALL")
+                if mask == "FOUR_STAR" and diff not in (2, 3):
+                    continue
+                if mask == "NORMAL" and diff not in (1, 3):
+                    continue
+                for bb in (rune.get("blackboard") or []):
+                    if bb.get("key") == "location" and bb.get("valueStr"):
+                        for rm in re.finditer(r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", bb["valueStr"]):
+                            r_u, c_u = int(rm.group(1)), int(rm.group(2))
+                            forbidden_tiles.add((c_u, (rows - 1) - r_u))
 
     actions = hw.get("actions") or []
     if not actions:
@@ -136,6 +161,10 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                     if bt != pos_req and bt != "ALL":
                         errors.append(
                             f"Action {idx}: {nm} ({pos_req}) cannot deploy on ({x},{y}) {tile['tileKey']} ({bt})"
+                        )
+                    if (x, y) in forbidden_tiles:
+                        errors.append(
+                            f"Action {idx}: {nm} deployed on rune-forbidden tile ({x},{y})"
                         )
             if nm in on_field:
                 errors.append(f"Action {idx}: {nm} already on field at {on_field[nm]}")

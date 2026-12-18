@@ -150,7 +150,7 @@ class StageContext:
 
         for cp in (route.get("checkpoints") or []):
             t = cp["type"]
-            if t == "WAIT_FOR_SECONDS":
+            if t in ("WAIT_FOR_SECONDS", "WAIT_CURRENT_FRAGMENT_TIME"):
                 segs.append(("WAIT_HIDDEN" if hidden else "WAIT", cur, cur, float(cp.get("time", 0.0))))
             elif t == "DISAPPEAR":
                 hidden = True
@@ -337,15 +337,23 @@ class OperatorInstance:
         self.sakiko_fever_t = 0.0
         self.blind_delay = 0.0
 
-        sk = next(s for s in self.data["skills"] if s["index"] == skill_idx)
+        sk = next((s for s in (self.data.get("skills") or []) if s["index"] == skill_idx), None)
         self.sk = sk
         suf = "lv7" if skill_lv >= 7 else "lv4"
-        self.init_sp = float(sk[f"initSp_{suf}"] or 0.0)
-        self.sp_cost = float(sk[f"spCost_{suf}"] or 0.0)
-        self.dur = float(sk[f"duration_{suf}"] or 0.0)
-        self.sp_type = sk["spType"]
-        self.skill_type = sk["skillType"]
-        self.bb = {item["key"]: item["value"] for item in (sk[f"blackboard_{suf}"] or []) if item.get("value") is not None}
+        if sk is not None:
+            self.init_sp = float(sk[f"initSp_{suf}"] or 0.0)
+            self.sp_cost = float(sk[f"spCost_{suf}"] or 0.0)
+            self.dur = float(sk[f"duration_{suf}"] or 0.0)
+            self.sp_type = sk["spType"]
+            self.skill_type = sk["skillType"]
+            self.bb = {item["key"]: item["value"] for item in (sk[f"blackboard_{suf}"] or []) if item.get("value") is not None}
+        else:
+            self.init_sp = 0.0
+            self.sp_cost = 9999.0
+            self.dur = 0.0
+            self.sp_type = "INCREASE_WITH_TIME"
+            self.skill_type = "PASSIVE"
+            self.bb = {}
 
         self.sp = self.init_sp
         self.charges = 0
@@ -659,6 +667,7 @@ def run_sim(
     cm_stat_mul=1.0,
     char_limit_override=None,
     enemy_modifier=None,
+    ranged_pad=0.0,
     reflect_ranged=False,
     action_lag=0.0,
     click_delay=0.0,
@@ -676,7 +685,17 @@ def run_sim(
     - click_delay: MAA SkillDaemon 盲开手动技能（skill_usage=1）的点击延迟（秒）
     """
     ops_db = _apply_stat_overrides(ctx.ops_db, stat_overrides)
-    spawns = ctx.build_spawns(cm=cm, cm_stat_mul=cm_stat_mul, prefer_right=prefer_right, enemy_modifier=enemy_modifier)
+    if ranged_pad:
+        _orig_mod = enemy_modifier
+        def _padded_mod(e, base_info, _cm):
+            if _orig_mod is not None:
+                _orig_mod(e, base_info, _cm)
+            if e.get("ranged") and e.get("range_r", 0.0) > 0:
+                e["range_r"] = float(e["range_r"]) + float(ranged_pad)
+        eff_mod = _padded_mod
+    else:
+        eff_mod = enemy_modifier
+    spawns = ctx.build_spawns(cm=cm, cm_stat_mul=cm_stat_mul, prefer_right=prefer_right, enemy_modifier=eff_mod)
     oper_cfg, actions = _normalize_plan(plan_or_maa)
 
     char_limit = char_limit_override if char_limit_override is not None else ctx.char_limit
@@ -1586,6 +1605,7 @@ def run_stress_matrix(
     cm_stat_mul=1.0,
     cms=(False, True),
     enemy_modifier=None,
+    ranged_pad=0.0,
     tick_hook=None,
     max_t=360.0,
     forbid_revive=True,
@@ -1604,6 +1624,7 @@ def run_stress_matrix(
                         skill_lv=slv,
                         cm_stat_mul=cm_stat_mul,
                         enemy_modifier=enemy_modifier,
+                        ranged_pad=ranged_pad,
                         tick_hook=tick_hook,
                         action_lag=lag,
                         click_delay=click_delay,

@@ -63,7 +63,7 @@ def parse_route(route, rows, walkable, dirs=((1, 0), (-1, 0), (0, 1), (0, -1))):
 
     for cp in (route.get("checkpoints") or []):
         t = cp["type"]
-        if t == "WAIT_FOR_SECONDS":
+        if t in ("WAIT_FOR_SECONDS", "WAIT_CURRENT_FRAGMENT_TIME"):
             segs.append(("WAIT_HIDDEN" if hidden else "WAIT", cur, cur, float(cp.get("time", 0.0))))
         elif t == "DISAPPEAR":
             hidden = True
@@ -247,6 +247,8 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                     hidden = True
                 elif kind == "APPEAR":
                     hidden = False
+                elif kind == "WAIT" and not hidden:
+                    pts.append((float(u[0]), float(u[1])))
                 elif kind == "MOVE" and not hidden:
                     steps = max(1, int(round(val * 10)))
                     for i in range(steps + 1):
@@ -254,15 +256,17 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                         pts.append((u[0] + (v[0] - u[0]) * f, u[1] + (v[1] - u[1]) * f))
             by_enemy.setdefault(ek, {"info": b, "spd": spd, "pts": []})["pts"].extend(pts)
 
+        ranged_pad = 0.35
         for ek, rec in by_enemy.items():
             b = rec["info"]
             r = float(b.get("rangeRadius") or 0.0)
             pts = rec["pts"]
             if not pts:
                 continue
-            print(f"\n  Enemy [{b['name']}] ({ek}) rangeRadius={r}, dmgType={b.get('damageType')}:")
+            print(f"\n  Enemy [{b['name']}] ({ek}) rangeRadius={r} (hitbox_pad={r + ranged_pad:.2f}), dmgType={b.get('damageType')}:")
             safe_ranged = []
             safe_melee = []
+            marginal_tiles = []
             hit_tiles = []
             for x, y, bt, tk in deployables:
                 dists = [math.hypot(px - x, py - y) for px, py in pts]
@@ -270,14 +274,18 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                 if min_d <= r + 1e-6:
                     hits = sum(1 for d in dists if d <= r + 1e-6)
                     hit_tiles.append((x, y, bt, min_d, hits * 0.1))
+                elif min_d <= r + ranged_pad + 1e-6:
+                    marginal_tiles.append((x, y, bt, round(min_d, 2)))
                 else:
                     if bt == "RANGED":
                         safe_ranged.append((x, y, round(min_d, 2)))
                     else:
                         safe_melee.append((x, y, round(min_d, 2)))
-            print(f"    SAFE RANGED ({len(safe_ranged)}): {safe_ranged}")
-            print(f"    SAFE MELEE  ({len(safe_melee)}): {safe_melee}")
-            print(f"    EXPOSED ({len(hit_tiles)}):")
+            print(f"    SAFE RANGED (>{r + ranged_pad:.2f}) ({len(safe_ranged)}): {safe_ranged}")
+            print(f"    SAFE MELEE  (>{r + ranged_pad:.2f}) ({len(safe_melee)}): {safe_melee}")
+            if marginal_tiles:
+                print(f"    MARGINAL HITBOX ({r:.2f} < d <= {r + ranged_pad:.2f}, WILL BE HIT IN-GAME) ({len(marginal_tiles)}): {marginal_tiles}")
+            print(f"    EXPOSED (<={r:.2f}) ({len(hit_tiles)}):")
             for x, y, bt, md, exp in sorted(hit_tiles, key=lambda z: (z[2], z[3])):
                 print(f"      ({x:2d},{y:2d}) [{bt:<6}] min_d={md:.2f} | exposed_path~={exp:.1f} tiles")
 
