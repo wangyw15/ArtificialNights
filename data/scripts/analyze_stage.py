@@ -281,6 +281,56 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
             for x, y, bt, md, exp in sorted(hit_tiles, key=lambda z: (z[2], z[3])):
                 print(f"      ({x:2d},{y:2d}) [{bt:<6}] min_d={md:.2f} | exposed_path~={exp:.1f} tiles")
 
+    # Predefined directional traps / ballistas line-of-fire analysis
+    token_insts = (lv.get("predefines") or {}).get("tokenInsts") or []
+    dir_map = {"LEFT": (-1, 0), "RIGHT": (1, 0), "UP": (0, -1), "DOWN": (0, 1)}
+    dir_tokens = [tk for tk in token_insts if (tk.get("direction") or "").upper() in dir_map]
+    if dir_tokens:
+        # Map alias -> (branch_name, phase_idx) if activated via branches
+        alias_phase = {}
+        for br_name, br in (lv.get("branches") or {}).items():
+            for pi, ph in enumerate(br.get("phases") or []):
+                for act in (ph.get("actions") or []):
+                    if act.get("actionType") == "ACTIVATE_PREDEFINED" and act.get("key"):
+                        alias_phase[act["key"]] = (br_name, pi)
+
+        dep_map = {(x, y): bt for x, y, bt, _ in deployables}
+        tile_threats = {pt: [] for pt in dep_map}
+        print("\n--- Predefined Directional Devices / Ballista Line-of-Fire ---")
+        for tk in dir_tokens:
+            alias = tk.get("alias") or (tk.get("inst") or {}).get("characterKey", "token")
+            ckey = (tk.get("inst") or {}).get("characterKey", "")
+            bx, by = to_maa(tk["position"], rows)
+            dstr = tk["direction"].upper()
+            dx, dy = dir_map[dstr]
+            hidden = bool(tk.get("hidden", False))
+            ph_info = alias_phase.get(alias)
+            ph_tag = f"{ph_info[0]}#P{ph_info[1]}" if ph_info else ("HIDDEN_UNUSED" if hidden else "INIT_ACTIVE")
+            line_deps = []
+            cx, cy = bx + dx, by + dy
+            while 0 <= cx < cols and 0 <= cy < rows:
+                if (cx, cy) in dep_map:
+                    line_deps.append((cx, cy))
+                    if ph_tag != "HIDDEN_UNUSED":
+                        tile_threats[(cx, cy)].append((ph_info[1] if ph_info else -1, alias, dstr))
+                cx += dx
+                cy += dy
+            print(f"  {alias:<20} ({ckey}) @({bx:2d},{by:2d}) {dstr:<5} [{ph_tag:<16}] -> hits deployables: {line_deps}")
+
+        safe_all = sorted(pt for pt, th in tile_threats.items() if not th)
+        print(f"  ALWAYS SAFE DEPLOYABLES ({len(safe_all)}): {safe_all}")
+        if alias_phase:
+            max_ph = max(v[1] for v in alias_phase.values())
+            for cutoff in range(max_ph + 1):
+                safe_before = sorted(
+                    (pt[0], pt[1], dep_map[pt])
+                    for pt, th in tile_threats.items()
+                    if all(p >= cutoff for p, _, _ in th)
+                )
+                r_safe = [(x, y) for x, y, bt in safe_before if bt == "RANGED"]
+                m_safe = [(x, y) for x, y, bt in safe_before if bt != "RANGED"]
+                print(f"  SAFE BEFORE Phase {cutoff}: RANGED({len(r_safe)})={r_safe} | MELEE({len(m_safe)})={m_safe}")
+
 
 def main():
     p = argparse.ArgumentParser(description="明日方舟关卡波次、咽喉与远程射程通用分析器")

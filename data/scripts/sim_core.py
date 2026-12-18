@@ -186,9 +186,16 @@ class StageContext:
                     at = b.get("attrs") or b.get("attributes") or {}
                     sp, ep, motion, segs = self.parse_route_segs(self.lv["routes"][act["routeIndex"]], prefer_right=prefer_right)
                     drain = 0.0
+                    invincible_dur = 0.0
                     for tb in (b.get("talentBlackboard") or []):
                         if tb.get("key") == "periodic_damage.damage":
                             drain = float(tb.get("value", 0.0))
+                        elif tb.get("key") == "invincible.duration":
+                            invincible_dur = float(tb.get("value", 0.0))
+                    abil_txt = " ".join(b.get("abilityList") or []) + " " + (b.get("description") or "")
+                    unblockable = ("无法被阻挡" in abil_txt)
+                    splash_r = 1.0 if ("周围八格" in abil_txt or "mortar" in k) else 0.0
+                    multi_target = 2 if ("同时攻击两个目标" in abil_txt or "lunmag" in k) else 1
                     total_dist = sum(s[3] for s in segs if s[0] == "MOVE")
                     for c in range(cnt):
                         ts = t_frag + pre + c * itv
@@ -237,6 +244,11 @@ class StageContext:
                             "wanted_t": 0.0,
                             "wanted": False,
                             "last_snow_tile": None,
+                            "invincible_t": invincible_dur,
+                            "unblockable": unblockable,
+                            "splash_r": splash_r,
+                            "multi_target": multi_target,
+                            "atk_mul_next": 1.0,
                         }
                         if enemy_modifier is not None:
                             enemy_modifier(e, b, cm)
@@ -623,6 +635,7 @@ def run_sim(
     prefer_right=True,
     stat_overrides=None,
     strict_kalts2_no_splash=False,
+    tick_hook=None,
     dt=0.1,
     max_t=360.0,
     verbose=False,
@@ -657,6 +670,7 @@ def run_sim(
     snow_timer = 0.0
     t = 0.0
     total_enemies = len(spawns)
+    hook_state = {"extra": {}}
 
     while t <= max_t:
         for e in spawns:
@@ -852,17 +866,19 @@ def run_sim(
 
         # Update enemies
         for e in active_enemies:
+            if e["invincible_t"] > 0:
+                e["invincible_t"] = max(0.0, e["invincible_t"] - dt)
             for k in ("res_debuff_t", "cold_t", "freeze_t", "sluggish_t", "stun_t", "levitate_t"):
                 if e[k] > 0:
                     e[k] = max(0.0, e[k] - dt)
             if not e["hidden"]:
-                if e["drain"] > 0:
+                if e["drain"] > 0 and e["invincible_t"] <= 0:
                     e["hp"] -= e["drain"] * dt
                 if e["regen"] > 0:
                     e["hp"] = min(e["max_hp"], e["hp"] + e["regen"] * dt)
 
                 cur_tile = (int(round(e["x"])), int(round(e["y"])))
-                if e["motion"] == "WALK" and e["levitate_t"] <= 0:
+                if e["motion"] == "WALK" and e["levitate_t"] <= 0 and e["invincible_t"] <= 0:
                     layers = snow_layers.get(cur_tile, 0)
                     if cur_tile != e["last_snow_tile"]:
                         if e["last_snow_tile"] is not None and snow_layers.get(e["last_snow_tile"], 0) > 0:
@@ -913,7 +929,7 @@ def run_sim(
                         bop.blocked.remove(e)
                     e["blocked_by"] = None
 
-            if not e["hidden"] and e["blocked_by"] is None and e["motion"] == "WALK" and e["levitate_t"] <= 0:
+            if not e["hidden"] and not e["unblockable"] and e["blocked_by"] is None and e["motion"] == "WALK" and e["levitate_t"] <= 0:
                 for o in alive_ops:
                     if o.position == "MELEE" and len(o.blocked) < o.current_block():
                         if math.hypot(e["x"] - o.x, e["y"] - o.y) <= 0.45:
@@ -975,7 +991,24 @@ def run_sim(
                     life -= e["lp"]
                     leaked_list.append((round(t, 1), e["name"], e["end"], round(e["hp"], 1)))
 
-        visible_enemies = [e for e in spawns if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"]]
+        if tick_hook is not None:
+            hook_state.update({
+                "t": t,
+                "dt": dt,
+                "ctx": ctx,
+                "spawns": spawns,
+                "ops": ops,
+                "alive_ops": [o for o in ops if o.alive],
+                "deaths": deaths,
+                "kills": kills,
+                "leaks": leaks,
+            })
+            tick_hook(hook_state)
+
+        visible_enemies = [
+            e for e in spawns
+            if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"] and e["invincible_t"] <= 0
+        ]
         alive_ops = [o for o in ops if o.alive]
 
         # Operator attacks & heals
@@ -1317,21 +1350,42 @@ def run_sim(
             e["atk_cd"] = max(0.0, e["atk_cd"] - dt)
             if e["atk_cd"] > 1e-9:
                 continue
-            tgt_op = None
+            targets = []
             if e["blocked_by"] is not None and e["blocked_by"].alive:
-                tgt_op = e["blocked_by"]
+                targets = [e["blocked_by"]]
             elif e["ranged"]:
                 cands = [o for o in alive_ops if math.hypot(e["x"] - o.x, e["y"] - o.y) <= e["range_r"] + 1e-6]
-                if cands:
-                    tgt_op = max(cands, key=lambda x: x.deploy_order)
-            if tgt_op is not None:
-                tgt_op.take_damage(e["atk"], e["dmg_type"], alive_ops, attacker=e, reflect_ranged=reflect_ranged)
+                cands.sort(key=lambda x: x.deploy_order, reverse=True)
+                targets = cands[:max(1, int(e.get("multi_target", 1)))]
+            if targets:
+                dmg_atk = e["atk"] * float(e.get("atk_mul_next", 1.0))
+                e["atk_mul_next"] = 1.0
+                for tgt_op in targets:
+                    if not tgt_op.alive:
+                        continue
+                    if e.get("splash_r", 0.0) > 0:
+                        sr = e["splash_r"]
+                        splash_ops = [
+                            a for a in alive_ops
+                            if a.alive and abs(a.x - tgt_op.x) <= sr + 1e-6 and abs(a.y - tgt_op.y) <= sr + 1e-6
+                        ]
+                        for sop in splash_ops:
+                            att = e if (sop is tgt_op and e["invincible_t"] <= 0) else None
+                            sop.take_damage(dmg_atk, e["dmg_type"], alive_ops, attacker=att, reflect_ranged=reflect_ranged)
+                            if not sop.alive:
+                                deaths.append((round(t, 1), sop.name, e["name"] + ("(splash)" if sop is not tgt_op else ""), (round(e["x"], 1), round(e["y"], 1))))
+                                for be in sop.blocked:
+                                    be["blocked_by"] = None
+                                sop.blocked = []
+                    else:
+                        att = None if e["invincible_t"] > 0 else e
+                        tgt_op.take_damage(dmg_atk, e["dmg_type"], alive_ops, attacker=att, reflect_ranged=reflect_ranged)
+                        if not tgt_op.alive:
+                            deaths.append((round(t, 1), tgt_op.name, e["name"], (round(e["x"], 1), round(e["y"], 1))))
+                            for be in tgt_op.blocked:
+                                be["blocked_by"] = None
+                            tgt_op.blocked = []
                 e["atk_cd"] = e["bat"] / (e_aspd / 100.0)
-                if not tgt_op.alive:
-                    deaths.append((round(t, 1), tgt_op.name, e["name"], (round(e["x"], 1), round(e["y"], 1))))
-                    for be in tgt_op.blocked:
-                        be["blocked_by"] = None
-                    tgt_op.blocked = []
                 if e["hp"] <= 0 and not e["dead"]:
                     e["dead"] = True
                     e["alive"] = False
@@ -1357,6 +1411,7 @@ def run_sim(
         "deaths": deaths,
         "all_actions_done": (act_idx == len(actions)),
         "action_log": action_log,
+        "extra": hook_state["extra"],
         "op_stats": [
             {
                 "name": o.name,
@@ -1398,7 +1453,10 @@ def run_stress_matrix(
     prefer_rights=(True, False),
     click_delay=0.0,
     cm_stat_mul=1.0,
+    cms=(False, True),
     enemy_modifier=None,
+    tick_hook=None,
+    max_t=360.0,
     forbid_revive=True,
 ):
     """标准四档 × 延迟 × 寻路偏好压力测试矩阵，返回 (all_pass, results)。"""
@@ -1406,7 +1464,7 @@ def run_stress_matrix(
     results = []
     for pr in prefer_rights:
         for lag in lags:
-            for cm in (False, True):
+            for cm in cms:
                 for slv in (7, 4):
                     r = run_sim(
                         ctx,
@@ -1415,9 +1473,11 @@ def run_stress_matrix(
                         skill_lv=slv,
                         cm_stat_mul=cm_stat_mul,
                         enemy_modifier=enemy_modifier,
+                        tick_hook=tick_hook,
                         action_lag=lag,
                         click_delay=click_delay,
                         prefer_right=pr,
+                        max_t=max_t,
                     )
                     min_st = min(r["op_stats"], key=lambda x: x["min_pct"]) if r["op_stats"] else {"min_pct": 100.0, "name": "-"}
                     rev = any(st["sbell_rev"] or st["ego"] for st in r["op_stats"])
