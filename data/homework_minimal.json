@@ -1,0 +1,73 @@
+{
+  "stage_name": "STAGE_CODE_OR_NAME",
+  "opers": [
+    {
+      "name": "德克萨斯",
+      "skill": 2,
+      "skill_usage": 0
+    },
+    {
+      "name": "桃金娘",
+      "skill": 1,
+      "skill_usage": 1
+    },
+    {
+      "name": "极境",
+      "skill": 1,
+      "skill_usage": 1
+    },
+    {
+      "name": "白面鸮",
+      "skill": 2,
+      "skill_usage": 1
+    },
+    {
+      "name": "圣聆初雪",
+      "skill": 2,
+      "skill_usage": 0
+    },
+    {
+      "name": "塞雷娅",
+      "skill": 2,
+      "skill_usage": 0
+    },
+    {
+      "name": "斩业星熊",
+      "skill": 1,
+      "skill_usage": 0
+    },
+    {
+      "name": "艾雅法拉",
+      "skill": 2,
+      "skill_usage": 0
+    }
+  ],
+  "actions": [
+    {
+      "type": "SpeedUp",
+      "doc": "开启二倍速"
+    },
+    {
+      "type": "Deploy",
+      "name": "桃金娘",
+      "location": [0, 0],
+      "direction": "Right",
+      "doc": "安全位开局爆费"
+    },
+    {
+      "type": "Retreat",
+      "name": "桃金娘",
+      "doc": "产费完成后撤退腾出部署位"
+    },
+    {
+      "type": "SkillDaemon",
+      "doc": "摆完挂机"
+    }
+  ],
+  "minimum_required": "v6.7.0",
+  "doc": {
+    "title": "STAGE_CODE 摆完挂机作业（普通/突袭通用）",
+    "details": "全自动 SkillDaemon 作业，已通过普通/突袭 × Lv7/Lv4 及延迟压测。注意：所有 AUTO 技能 skill_usage 均为 0。"
+  },
+  "difficulty": 3
+}

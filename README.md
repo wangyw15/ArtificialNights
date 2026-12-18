@@ -1,0 +1,130 @@
+# ArtificialNights
+
+基于**明日方舟数据**、**个人 MAA 干员列表**，由 AI 生成**MAA 作业**。
+
+---
+
+## 环境要求
+
+- **Python 3.9+**（仅依赖标准库，无需安装额外依赖包）
+- **[MAA (MaaAssistantArknights)](https://github.com/MaaAssistantArknights/MaaAssistantArknights)**（用于导出干员箱并导入运行生成的作业 JSON）
+- **支持 `AGENTS.md` 的 AI Coding Agent**（如 Antigravity、Claude Code、Codex、Cursor 等）
+
+---
+
+## 首次使用：环境配置引导
+
+克隆本仓库后，请按以下 **3 步**完成本地个人环境准备（若直接向 AI Agent 发起提问，Agent 也会按 [AGENTS.md](AGENTS.md) 自动执行环境自检并逐步引导配置）：
+
+### 第 1 步：准备明日方舟 `gamedata` 数据并配置 `user/config.json`
+
+本工具仅依赖国服 `gamedata` 目录下的 `excel/` 与 `levels/`，**支持任意数据来源**。常见获取方式（任选其一，建议加 `--depth 1` 减少下载体积）：
+
+- **来源 A（`Kengxxiao/ArknightsGameData`，`gamedata` 位于 `zh_CN/gamedata`）**：
+  ```bash
+  git clone --depth 1 https://github.com/Kengxxiao/ArknightsGameData.git
+  ```
+- **来源 B（`ArknightsAssets/ArknightsGamedata`，`gamedata` 位于 `cn/gamedata`）**：
+  ```bash
+  git clone --depth 1 https://github.com/ArknightsAssets/ArknightsGamedata.git
+  ```
+- **其他来源**：任意自行解包、镜像下载，或使用 `git sparse-checkout` 仅检出 `excel/` 与 `levels/` 的目录均可。
+
+新建 `user/` 目录并将模板 [data/config.example.json](data/config.example.json) 复制为 `user/config.json`，把 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（Windows 路径在 JSON 中请使用 `\\` 或 `/`）：
+
+```json
+{
+  "arknights_gamedata_dir": "D:\\Project\\ArknightsGameData\\zh_CN\\gamedata"
+}
+```
+
+> 提示：使用 `ArknightsAssets/ArknightsGamedata` 时指向 `.../ArknightsGamedata/cn/gamedata`；使用其他来源时填写直接包含 `excel/` 与 `levels/` 的目录路径即可。
+
+### 第 2 步：通过 MAA 导出个人干员列表
+
+1. 打开 **MAA**，进入 **小工具 → 干员识别**，识别完成后点击 **导出到 JSON**。
+2. 将导出的 `Arknights_OperBox_Export.json` 保存到：
+   ```text
+   user/Arknights_OperBox_Export.json
+   ```
+3. 日后练度更新或抽到新干员时，重新导出覆盖该文件即可，工具会自动通过 `sha256` 检测变更并重建缓存。
+
+### 第 3 步：运行环境自检并初始化缓存
+
+```bash
+# 1. 检查个人配置、干员箱及本地 gamedata 核心表可读性
+python -B data/scripts/extract_data.py --check-env --verify-gamedata
+
+# 2. 解析个人干员箱，生成 user/owned_operators_full.json 与 user/owned_operators_summary.txt
+python -B data/scripts/extract_data.py --box
+```
+
+看到 `[READY]` 即表示配置完成。
+
+---
+
+## 使用方式
+
+### 1. 配合 AI Agent 自动制作攻略与作业
+
+环境就绪后，直接向 AI Agent 提问即可，例如：
+- `帮我打一下 6-6，生成普通和突袭通用的 MAA 作业`
+- `怎么用我的 box 挂机打过灰石剧场？`
+
+Agent 会严格按照 [AGENTS.md](AGENTS.md) 中的四步工作流提取真实关卡数据、分析波次与远程仇恨、运行四档及延迟压测，最终在 `homework/<关卡>.json` 生成可直接导入 MAA 的标准 JSON 作业。
+
+### 2. 独立使用命令行工具链
+
+```bash
+# 环境自检（仅检查工作区内配置、干员箱与缓存状态）
+python -B data/scripts/extract_data.py --check-env
+
+# 同步个人干员箱缓存 + 提取指定关卡（含普通与突袭 #f#）至 temp/
+python -B data/scripts/extract_data.py --box --stage 6-5
+
+# 查看指定干员在当前练度下的详细技能数值与黑板参数
+python -B data/scripts/extract_data.py --core-bb 圣聆初雪 斩业星熊
+
+# 分析关卡波次时间轴、高流量咽喉与远程敌人安全位
+python -B data/scripts/analyze_stage.py temp/level_main_06-05.json temp/enemies_6_5.json
+
+# 批量校验 homework/ 下所有 MAA 作业的静态合规性
+python -B data/scripts/validate_homework.py
+```
+
+---
+
+## 实际依赖的 `gamedata` 文件清单
+
+如希望精简拉取本地数据，只需保证 `arknights_gamedata_dir` 下包含以下文件即可（无需 `story/` 或外服目录）：
+
+- `excel/character_table.json`
+- `excel/skill_table.json`
+- `excel/range_table.json`
+- `excel/stage_table.json`
+- `excel/enemy_handbook_table.json`
+- `excel/campaign_table.json`（可选，仅剿灭关卡）
+- `levels/enemydata/enemy_database.json`
+- `levels/<levelId>.json`（对应主线、支线、剿灭或活动关卡）
+
+---
+
+## 核心特性
+
+- **真实游戏数据驱动**：直接读取解包 `gamedata`（`excel/` 与 `levels/`）及个人干员箱导出，精确计算属性插值、潜能加成、天赋、攻击范围与技能黑板数值，不凭记忆臆测新/异格干员机制。
+- **任意数据源兼容**：根目录直接面向 `gamedata`（包含 `excel/` 与 `levels/`），兼容 `Kengxxiao/ArknightsGameData`、`ArknightsAssets/ArknightsGamedata` 及其他解包或精简检出源。
+- **四步闭环自动化工具链（纯 Python 标准库，零第三方依赖）**：
+  1. `extract_data.py`：环境自检、干员箱增量解析（`sha256` 校验）、普通/突袭关卡与预置装置提取。
+  2. `analyze_stage.py`：波次精确时间轴、高流量地面咽喉统计、远程敌人欧氏射程安全位分析。
+  3. `sim_core.py`：离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 盲开执行器，内置 20+ 核心干员模型。
+  4. `validate_homework.py`：MAA 作业静态合规校验（JSON 语法、拥有状态、技能解锁、`AUTO` 技能 `skill_usage` 避坑、普通/突袭双部署上限与地块匹配）。
+- **高容错摆完挂机压测**：默认覆盖 **普通/突袭 × 技能 Lv7/Lv4 × 操作延迟（`action_lag`）× 盲开点击延迟（`click_delay`）× 等长路径分歧**，不依赖专三或模组。
+- **个人数据与通用资产彻底隔离**：所有个人配置与账号干员箱在 `user/`、本地生成的作业在 `homework/`、临时分析文件在 `temp/`，均已通过 `.gitignore` 忽略；`data/` 仅包含可复用的不可变模板、知识库与脚本。
+
+---
+
+## License
+
+本项目采用 [MIT License](LICENSE) 开源。
+
+> 声明：明日方舟相关游戏数据、干员与关卡设定版权归上海鹰角网络科技有限公司所有；本仓库不包含任何游戏解包资产，作业格式适配 [MaaAssistantArknights (MAA)](https://github.com/MaaAssistantArknights/MaaAssistantArknights)。

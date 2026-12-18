@@ -1,0 +1,1440 @@
+#!/usr/bin/env python3
+"""
+Step 3 通用离散时间战斗仿真引擎与严格 MAA SkillDaemon 执行器（可复用核心库）
+
+设计目标：
+- 从 user/owned_operators_full.json + temp/level_*.json + temp/enemies_*.json 直接加载真实数据。
+- 内置 20+ 高频核心干员（含 2025/2026 新干员与异格干员）的精确数值与机制模型。
+- 直接解析标准 MAA 作业 JSON，严格模拟 SkillDaemon 盲开（skill_usage=1 满费即开 + click_delay）
+  以及操作延迟（action_lag）与寻路平局分歧（prefer_right）。
+- 支持 enemy_modifier 回调与 stat_overrides，便于各关快速接入突袭词条（runes）或升练度消融实验。
+"""
+
+import copy
+import json
+import math
+import os
+from collections import deque
+
+WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DEFAULT_OPS_DB = os.path.join(WORKSPACE, "user", "owned_operators_full.json")
+
+RHODES_ISLAND_OPS = {
+    "阿米娅", "凯尔希·思衡托", "煌", "迷迭香", "艾雅法拉", "白面鸮", "末药",
+    "桃金娘", "极境", "卡缇", "米格鲁", "芬", "克洛丝", "炎熔", "芙蓉", "斑点", "史尔特尔",
+}
+
+
+def load_ops_db(path=DEFAULT_OPS_DB):
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            f"未找到个人干员解析缓存 {path}。首次使用请先运行 "
+            "`python -B data/scripts/extract_data.py --check-env` 按引导配置环境并执行 `--box`。"
+        )
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return {o["name"]: o for o in data["operators"]}
+
+
+def phys_dmg(atk, edef):
+    return max(atk * 0.05, atk - max(0.0, edef))
+
+
+def arts_dmg(atk, eres):
+    return max(atk * 0.05, atk * (1.0 - max(0.0, eres) / 100.0))
+
+
+class StageContext:
+    """封装单关地图、地块、敌方数据与寻路几何，供仿真多次复用。"""
+
+    def __init__(self, level_path, enemies_path, ops_db=None):
+        with open(level_path, encoding="utf-8") as f:
+            self.lv = json.load(f)
+        with open(enemies_path, encoding="utf-8") as f:
+            self.edb = json.load(f)
+        self.ops_db = ops_db if ops_db is not None else load_ops_db()
+
+        self.grid = self.lv["mapData"]["map"]
+        self.tiles = self.lv["mapData"]["tiles"]
+        self.rows = len(self.grid)
+        self.cols = len(self.grid[0])
+        opts = self.lv.get("options", {})
+        self.move_mul = float(opts.get("moveMultiplier", 0.5))
+        self.char_limit = int(opts.get("characterLimit", 8))
+        self.init_cost = float(opts.get("initialCost", 10))
+        self.cost_inc_time = float(opts.get("costIncreaseTime", 1.0))
+        self.max_life = int(opts.get("maxLifePoint", 3))
+        self.walkable = {
+            (x, y)
+            for y in range(self.rows)
+            for x in range(self.cols)
+            if self.tiles[self.grid[y][x]].get("passableMask") == "ALL"
+        }
+
+    def to_maa(self, pos):
+        return (pos["col"], (self.rows - 1) - pos["row"])
+
+    def get_range(self, op_name, pos, direction, override_grids=None, ops_db=None):
+        db = ops_db if ops_db is not None else self.ops_db
+        grids = override_grids if override_grids is not None else db[op_name]["rangeGrids"]
+        ox, oy = pos
+        res = set()
+        for c, r in grids:
+            if direction == "Right":
+                dx, dy = c, -r
+            elif direction == "Left":
+                dx, dy = -c, r
+            elif direction == "Up":
+                dx, dy = r, -c
+            elif direction == "Down":
+                dx, dy = -r, c
+            else:
+                dx, dy = c, -r
+            nx, ny = ox + dx, oy + dy
+            if 0 <= nx < self.cols and 0 <= ny < self.rows:
+                res.add((nx, ny))
+        return res
+
+    def get_skill_grids(self, op_name, skill_idx, ops_db=None):
+        db = ops_db if ops_db is not None else self.ops_db
+        for sk in db[op_name]["skills"]:
+            if sk["index"] == skill_idx:
+                return sk["rangeGrids"]
+        return db[op_name]["rangeGrids"]
+
+    def parse_route_segs(self, route, prefer_right=True):
+        sp = self.to_maa(route["startPosition"])
+        ep = self.to_maa(route["endPosition"])
+        motion = route.get("motionMode", "WALK")
+        dirs = [(1, 0), (0, -1), (-1, 0), (0, 1)] if prefer_right else [(0, -1), (1, 0), (0, 1), (-1, 0)]
+        segs = []
+        cur = sp
+        hidden = False
+
+        def move_to(target):
+            nonlocal cur
+            if cur == target:
+                return
+            if motion == "FLY":
+                d = math.hypot(target[0] - cur[0], target[1] - cur[1])
+                segs.append(("MOVE", cur, target, d))
+            else:
+                q = deque([(cur, [cur])])
+                vis = {cur}
+                found = None
+                while q:
+                    u, path = q.popleft()
+                    if u == target:
+                        found = path
+                        break
+                    for dx, dy in dirs:
+                        v = (u[0] + dx, u[1] + dy)
+                        if v in self.walkable and v not in vis:
+                            vis.add(v)
+                            q.append((v, path + [v]))
+                if found is None:
+                    d = math.hypot(target[0] - cur[0], target[1] - cur[1])
+                    segs.append(("MOVE", cur, target, d))
+                else:
+                    for i in range(len(found) - 1):
+                        segs.append(("MOVE", found[i], found[i + 1], 1.0))
+            cur = target
+
+        for cp in (route.get("checkpoints") or []):
+            t = cp["type"]
+            if t == "WAIT_FOR_SECONDS":
+                segs.append(("WAIT_HIDDEN" if hidden else "WAIT", cur, cur, float(cp.get("time", 0.0))))
+            elif t == "DISAPPEAR":
+                hidden = True
+                segs.append(("DISAPPEAR", cur, cur, 0.0))
+            elif t == "APPEAR_AT_POS":
+                hidden = False
+                pos = self.to_maa(cp["position"])
+                segs.append(("APPEAR", cur, pos, 0.0))
+                cur = pos
+            elif t == "MOVE":
+                move_to(self.to_maa(cp["position"]))
+
+        if cur != ep:
+            move_to(ep)
+        return sp, ep, motion, segs
+
+    def build_spawns(self, cm=False, cm_stat_mul=1.0, prefer_right=True, enemy_modifier=None):
+        """
+        构建全关敌人出生列表。
+        - cm_stat_mul: 当 cm=True 时对敌方 HP/ATK/DEF 应用的统一倍率（默认 1.0；可按关卡突袭词条覆盖）
+        - enemy_modifier(enemy_dict, base_info, cm): 可选回调，用于关卡专属突袭词条（如取消自掉血、特化属性）
+        """
+        mul = cm_stat_mul if cm else 1.0
+        spawns = []
+        t_frag = 0.0
+        eid = 0
+        for w in self.lv.get("waves", []):
+            t_frag += float(w.get("preDelay", 0.0))
+            for frag in w.get("fragments", []):
+                t_frag += float(frag.get("preDelay", 0.0))
+                frag_end = t_frag
+                for act in frag.get("actions", []):
+                    cnt = int(act.get("count", 1))
+                    pre = float(act.get("preDelay", 0.0))
+                    itv = float(act.get("interval", 0.0))
+                    frag_end = max(frag_end, t_frag + pre + max(0, cnt - 1) * itv)
+                    if act.get("actionType") != "SPAWN":
+                        continue
+                    k = act["key"]
+                    b = self.edb[k]
+                    at = b.get("attrs") or b.get("attributes") or {}
+                    sp, ep, motion, segs = self.parse_route_segs(self.lv["routes"][act["routeIndex"]], prefer_right=prefer_right)
+                    drain = 0.0
+                    for tb in (b.get("talentBlackboard") or []):
+                        if tb.get("key") == "periodic_damage.damage":
+                            drain = float(tb.get("value", 0.0))
+                    total_dist = sum(s[3] for s in segs if s[0] == "MOVE")
+                    for c in range(cnt):
+                        ts = t_frag + pre + c * itv
+                        e = {
+                            "id": eid,
+                            "key": k,
+                            "name": b["name"],
+                            "t_spawn": ts,
+                            "levelType": b.get("levelType"),
+                            "motion": b.get("motion") or motion,
+                            "x": float(sp[0]),
+                            "y": float(sp[1]),
+                            "end": ep,
+                            "segs": segs,
+                            "seg_i": 0,
+                            "seg_prog": 0.0,
+                            "rem_dist": float(total_dist),
+                            "hp": float(at.get("maxHp", 1000)) * mul,
+                            "max_hp": float(at.get("maxHp", 1000)) * mul,
+                            "atk": float(at.get("atk", 100)) * mul,
+                            "def": float(at.get("def", 0)) * mul,
+                            "res": float(at.get("magicResistance", 0.0)),
+                            "spd": float(at.get("moveSpeed", 1.0)) * self.move_mul,
+                            "bat": float(at.get("baseAttackTime", 2.0)),
+                            "mass": int(at.get("massLevel", 2)),
+                            "regen": float(at.get("hpRecoveryPerSec", 0.0)),
+                            "drain": drain,
+                            "lp": int(b.get("lifePointReduce", 1)),
+                            "count_in_total": not bool(b.get("notCountInTotal", False)),
+                            "ranged": b.get("applyWay") == "RANGED",
+                            "range_r": float(b.get("rangeRadius") or 0.0),
+                            "dmg_type": (b.get("damageType") or ["PHYSIC"])[0],
+                            "alive": False,
+                            "hidden": False,
+                            "dead": False,
+                            "leaked": False,
+                            "blocked_by": None,
+                            "atk_cd": 0.0,
+                            "res_debuff_t": 0.0,
+                            "res_debuff_val": 0.0,
+                            "cold_t": 0.0,
+                            "freeze_t": 0.0,
+                            "sluggish_t": 0.0,
+                            "stun_t": 0.0,
+                            "levitate_t": 0.0,
+                            "wanted_t": 0.0,
+                            "wanted": False,
+                            "last_snow_tile": None,
+                        }
+                        if enemy_modifier is not None:
+                            enemy_modifier(e, b, cm)
+                        spawns.append(e)
+                        eid += 1
+                t_frag = frag_end
+        return spawns
+
+
+class OperatorInstance:
+    def __init__(self, ctx, ops_db, name, pos, direction, skill_idx, skill_usage, skill_lv, deploy_order, t_deploy):
+        self.ctx = ctx
+        self.ops_db = ops_db
+        self.name = name
+        self.data = ops_db[name]
+        self.elite = int(self.data.get("elite", 0))
+        self.pos = tuple(pos)
+        self.x, self.y = float(pos[0]), float(pos[1])
+        self.direction = direction
+        self.skill_idx = skill_idx
+        self.skill_usage = skill_usage
+        self.skill_lv = skill_lv
+        self.deploy_order = deploy_order
+        self.t_deploy = t_deploy
+
+        st = self.data["stats"]
+        self.profession = self.data["profession"]
+        self.sub_prof = self.data.get("subProfessionId")
+        self.position = self.data["position"]
+        self.base_max_hp = float(st["maxHp"])
+        self.base_atk = float(st["atk"])
+        self.base_def = float(st["def"])
+        self.base_res = float(st["magicResistance"])
+        self.base_bat = float(st["baseAttackTime"])
+        self.base_aspd = float(st["attackSpeed"])
+        self.base_block = int(st["blockCnt"])
+        self.cost = float(st["cost"])
+
+        # Static talent boosts
+        if name == "凯尔希·思衡托":
+            self.base_max_hp *= 1.25
+            self.base_def *= 1.25
+            self.base_block += 1
+        elif name == "卡缇":
+            self.base_max_hp *= 1.06
+        elif name == "能天使":
+            self.base_aspd += 6.0
+
+        self.max_hp = self.base_max_hp
+        self.hp = self.max_hp
+        self.min_hp = self.max_hp
+        self.min_hp_pct = 1.0
+        self.dead = False
+        self.retreated = False
+        self.alive = True
+        self.atk_cd = 0.0
+        self.blocked = []
+        self.t_elapsed = 0.0
+
+        # Buffs / Shields / Revive flags
+        self.shields = 0
+        self.barrier_hp = 0.0
+        self.barrier_def_mul = 0.0
+        self.barrier_t = 0.0
+        self.kalts2_hot_applied = False
+        self.kalts2_hot_t = 0.0
+        self.kalts2_hot_rate = 50.0
+        self.sbell_revive_used = False
+        self.sbell_self_freeze_t = 0.0
+        self.huang_revive_used = False
+        self.huang_lock_t = 0.0
+        self.hsgma_ego_triggered = False
+        self.flash_used = False
+        self.chant = 0.0
+        self.lev_applied = False
+        self.sakiko_notes = 0
+        self.sakiko_fever = 0.0
+        self.sakiko_fever_t = 0.0
+        self.blind_delay = 0.0
+
+        sk = next(s for s in self.data["skills"] if s["index"] == skill_idx)
+        self.sk = sk
+        suf = "lv7" if skill_lv >= 7 else "lv4"
+        self.init_sp = float(sk[f"initSp_{suf}"] or 0.0)
+        self.sp_cost = float(sk[f"spCost_{suf}"] or 0.0)
+        self.dur = float(sk[f"duration_{suf}"] or 0.0)
+        self.sp_type = sk["spType"]
+        self.skill_type = sk["skillType"]
+        self.bb = {item["key"]: item["value"] for item in (sk[f"blackboard_{suf}"] or []) if item.get("value") is not None}
+
+        self.sp = self.init_sp
+        self.charges = 0
+        self.max_charges = int(self.bb.get("ct", 1))
+        if name == "艾雅法拉" and skill_idx == 2:
+            # Talent 2: random 7..15 SP on deploy (conservative min = 7)
+            init_add = 7.0
+            while init_add >= self.sp_cost and self.charges < self.max_charges:
+                self.charges += 1
+                init_add -= self.sp_cost
+            self.sp = min(self.sp_cost, init_add) if self.charges < self.max_charges else 0.0
+
+        self.sk_active = False
+        self.sk_rem = 0.0
+        self.ammo = 0
+        self.aim_t = 0.0
+        self.aim_target = None
+        self.hits_taken = 0
+        self.dmg_dealt = 0.0
+        self.heal_done = 0.0
+        self.sk_activations = 0
+        self.base_range = ctx.get_range(name, pos, direction, ops_db=ops_db)
+        self.skill_range = ctx.get_range(name, pos, direction, ctx.get_skill_grids(name, skill_idx, ops_db=ops_db), ops_db=ops_db)
+
+    def is_flying(self):
+        if self.name == "凯尔希·思衡托":
+            return True
+        if self.name == "予愿安洁莉娜" and self.sk_active:
+            return True
+        return False
+
+    def current_range(self):
+        if self.name in ("煌", "白面鸮", "凯尔希·思衡托", "予愿安洁莉娜", "艾雅法拉", "圣聆初雪") and self.sk_active:
+            return self.skill_range
+        return self.base_range
+
+    def current_block(self):
+        if not self.alive:
+            return 0
+        if self.name in ("桃金娘", "极境") and self.sk_active:
+            return 0
+        if self.name == "予愿安洁莉娜" and self.sk_active:
+            return 0
+        return self.base_block
+
+    def eff_atk(self, ops_alive=None):
+        mul = 1.0
+        if ops_alive and self.profession == "CASTER":
+            if any(o.name == "艾雅法拉" and o.alive for o in ops_alive):
+                mul += 0.14
+        if ops_alive and self.is_flying():
+            if any(o.name == "予愿安洁莉娜" and o.alive and o.elite >= 2 for o in ops_alive):
+                mul += 0.13
+        if self.name == "塞雷娅":
+            step = 0.05 if self.elite >= 2 else 0.02
+            mul += step * min(5, int(self.t_elapsed // 20.0))
+        if self.name == "蕾缪安":
+            if self.t_elapsed >= 20.0:
+                mul += 0.10
+            if self.skill_idx == 2 and self.sk_active:
+                mul += self.bb.get("atk", 0.5)
+        if self.name == "斩业星熊":
+            lost = max(0.0, min(0.7, 1.0 - self.hp / self.max_hp))
+            mul += 0.35 * (lost / 0.7)
+            if self.skill_idx == 1 and self.sk_active:
+                mul += self.bb.get("atk", 0.55)
+        if self.name == "煌" and self.skill_idx == 2 and self.sk_active:
+            mul += self.bb.get("atk", 0.7)
+        if self.name == "丰川祥子" and self.skill_idx == 2:
+            mul += self.bb.get("attack@atk", 0.75)
+        if self.name == "凯尔希·思衡托" and self.skill_idx in (1, 2) and self.sk_active:
+            mul += self.bb.get("atk", 0.75 if self.skill_idx == 1 else 1.25)
+        if self.name == "灰烬" and self.skill_idx == 1 and self.sk_active:
+            mul += self.bb.get("atk", 0.11)
+        if self.name == "予愿安洁莉娜" and self.skill_idx == 2 and self.sk_active:
+            mul += self.bb.get("atk", 1.35)
+        if self.name == "艾雅法拉" and self.skill_idx == 3 and self.sk_active:
+            mul += self.bb.get("atk", 0.85)
+        if self.name == "迷迭香" and self.skill_idx == 2 and self.sk_active:
+            mul += self.bb.get("atk", 0.30)
+        if self.name == "白面鸮" and self.skill_idx == 1 and self.sk_active:
+            mul += self.bb.get("atk", 0.70)
+        if self.name == "史尔特尔" and self.skill_idx == 2 and self.sk_active:
+            mul += self.bb.get("atk", 0.80)
+        if self.name == "斑点" and self.skill_idx == 1 and self.sk_active:
+            mul += self.bb.get("atk", 0.45)
+        return self.base_atk * mul
+
+    def eff_def(self, ops_alive=None):
+        mul = 1.0
+        flat = 0.0
+        if ops_alive:
+            for o in ops_alive:
+                if o.name == "闪灵" and o.alive and self.pos in o.base_range:
+                    flat += 40.0
+                    break
+        if self.barrier_t > 0:
+            mul += self.barrier_def_mul
+        if self.name == "塞雷娅":
+            step = 0.04 if self.elite >= 2 else 0.02
+            mul += step * min(5, int(self.t_elapsed // 20.0))
+        if self.name == "斩业星熊" and self.skill_idx == 1 and self.sk_active:
+            mul += self.bb.get("def", 0.55)
+        if self.name == "煌" and self.skill_idx == 2 and self.sk_active:
+            mul += self.bb.get("def", 0.20)
+        if self.name == "圣聆初雪" and not self.sk_active:
+            mul += 2.0
+        if self.name == "讯使" and len(self.blocked) >= 2:
+            mul += 0.11
+        if self.name == "米格鲁":
+            mul += 0.10
+            if self.skill_idx == 1 and self.sk_active:
+                mul += self.bb.get("def", 0.50)
+        if self.name == "星熊":
+            if self.skill_idx == 1 and self.sk_active:
+                mul += self.bb.get("def", 0.65)
+            elif self.skill_idx == 2:
+                mul += self.bb.get("def", 0.21)
+        return self.base_def * mul + flat
+
+    def eff_res(self):
+        res = self.base_res
+        if self.name == "圣聆初雪" and not self.sk_active:
+            res += 20.0
+        if self.name == "斩业星熊":
+            lost = max(0.0, min(0.7, 1.0 - self.hp / self.max_hp))
+            res += 50.0 * (lost / 0.7)
+        if self.name == "角峰":
+            res += 15.0
+            if self.skill_idx == 2 and self.sk_active:
+                res += self.bb.get("magic_resistance", 80.0)
+        return res
+
+    def eff_aspd(self, ops_alive):
+        aspd = self.base_aspd
+        if self.name == "蕾缪安" and self.skill_idx == 2 and self.sk_active:
+            aspd += self.bb.get("attack_speed", 65.0)
+        if self.name == "凯尔希·思衡托" and self.skill_idx == 1 and self.sk_active:
+            aspd += self.bb.get("attack_speed", 35.0)
+        if self.profession == "SNIPER":
+            if any(o.name == "极境" and o.alive and o.sk_active for o in ops_alive):
+                aspd += 10.0
+        for o in ops_alive:
+            if o.name == "丰川祥子" and o.alive and self.pos in o.base_range:
+                aspd += 12.0
+                break
+        return aspd
+
+    def eff_bat(self):
+        bat = self.base_bat
+        if self.name == "白面鸮" and self.skill_idx == 2 and self.sk_active:
+            bat += self.bb.get("base_attack_time", -1.9)
+        if self.name == "予愿安洁莉娜" and self.skill_idx == 2 and self.sk_active:
+            bat += self.bb.get("base_attack_time", -0.8)
+        if self.name == "艾雅法拉" and self.skill_idx == 3 and self.sk_active:
+            bat += self.bb.get("base_attack_time", -1.1)
+        if self.name == "迷迭香" and self.skill_idx == 2 and self.sk_active:
+            bat += self.bb.get("base_attack_time", 0.5)
+        return max(0.1, bat)
+
+    def activate_skill(self):
+        self.sk_active = True
+        self.sk_activations += 1
+        self.sp = 0.0
+        if self.name == "卡缇" and self.skill_idx == 1:
+            scale = self.bb.get("hp_ratio", 0.4 if self.skill_lv >= 7 else 0.3)
+            self.hp = min(self.max_hp, self.hp + self.max_hp * scale)
+            self.sk_active = False
+            self.sk_rem = 0.0
+            return
+        if self.name == "蕾缪安" and self.skill_idx == 2:
+            self.ammo = int(self.bb.get("attack@trigger_time", 6)) + (1 if self.t_elapsed >= 20.0 else 0)
+            self.aim_t = 0.0
+            self.aim_target = None
+            self.sk_rem = 9999.0
+        elif self.name == "凯尔希·思衡托" and self.skill_idx == 2:
+            self.ammo = int(self.bb.get("attack@trigger_time", 10))
+            self.sk_rem = 9999.0
+        elif self.name == "予愿安洁莉娜" and self.skill_idx == 2:
+            self.chant = self.bb.get("chant_duration", 2.5)
+            self.lev_applied = False
+            self.sk_rem = self.dur
+            for be in self.blocked:
+                be["blocked_by"] = None
+            self.blocked = []
+        elif self.dur < 0:
+            self.sk_rem = 99999.0
+        else:
+            self.sk_rem = self.dur
+
+    def take_damage(self, raw_dmg, dmg_type, ops_alive, attacker=None, reflect_ranged=False):
+        if not self.alive:
+            return 0.0
+        if self.shields > 0:
+            self.shields -= 1
+            return 0.0
+        edef = self.eff_def(ops_alive)
+        eres = self.eff_res()
+        dmg = phys_dmg(raw_dmg, edef) if dmg_type == "PHYSIC" else (arts_dmg(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
+        if self.name == "星熊" and self.elite >= 1 and dmg_type in ("PHYSIC", "MAGIC"):
+            dmg *= 0.85
+        if self.barrier_t > 0 and self.barrier_hp > 0:
+            abs_d = min(self.barrier_hp, dmg)
+            self.barrier_hp -= abs_d
+            dmg -= abs_d
+
+        self.hp -= dmg
+        self.hits_taken += 1
+
+        if self.sp_type == "INCREASE_WHEN_TAKEN_DAMAGE" and not self.sk_active:
+            self.sp = min(self.sp_cost, self.sp + 1.0)
+            if self.skill_type == "AUTO" and self.sp >= self.sp_cost:
+                self.activate_skill()
+
+        if self.name == "斩业星熊" and self.skill_idx == 1 and self.sk_active and attacker is not None:
+            is_melee_hit = (not attacker["ranged"]) or (attacker["blocked_by"] == self)
+            if is_melee_hit or reflect_ranged:
+                scale = self.bb.get("atk_scale", 1.3)
+                eres_a = attacker["res"] * (1.0 - (attacker["res_debuff_val"] if attacker["res_debuff_t"] > 0 else 0.0))
+                ref_dmg = arts_dmg(self.eff_atk(ops_alive) * scale, eres_a)
+                attacker["hp"] -= ref_dmg
+                self.dmg_dealt += ref_dmg
+
+        if self.name == "圣聆初雪" and attacker is not None:
+            if attacker["cold_t"] > 0:
+                attacker["freeze_t"] = max(attacker["freeze_t"], 1.5)
+            attacker["cold_t"] = max(attacker["cold_t"], 1.5)
+        if self.name == "圣聆初雪" and self.hp <= 0 and not self.sbell_revive_used:
+            self.sbell_revive_used = True
+            self.hp = self.max_hp
+            self.sbell_self_freeze_t = 4.0
+
+        if self.name == "煌" and self.hp > 0 and self.hp < self.max_hp * 0.25 and not self.huang_revive_used:
+            self.huang_revive_used = True
+            self.hp = min(self.max_hp, self.hp + self.max_hp * 0.5)
+            self.huang_lock_t = 3.0
+        if self.name == "煌" and self.huang_lock_t > 0:
+            self.hp = max(self.hp, self.max_hp * 0.5)
+
+        if self.hp < self.min_hp:
+            self.min_hp = self.hp
+            self.min_hp_pct = self.hp / self.max_hp
+        if self.hp <= 0:
+            if self.name == "斩业星熊":
+                self.hsgma_ego_triggered = True
+            self.alive = False
+            self.dead = True
+        return dmg
+
+
+def _normalize_plan(plan_or_maa):
+    opers_raw = plan_or_maa["opers"]
+    oper_cfg = {}
+    for entry in opers_raw:
+        if isinstance(entry, dict):
+            oper_cfg[entry["name"]] = (entry.get("skill", 1), entry.get("skill_usage", 0))
+        else:
+            oper_cfg[entry[0]] = (entry[1], entry[2])
+    actions = [
+        a for a in plan_or_maa["actions"]
+        if a.get("type", "Deploy") in ("Deploy", "Retreat", "Skill", "SkillUsage")
+    ]
+    return oper_cfg, actions
+
+
+def _apply_stat_overrides(base_ops_db, stat_overrides):
+    if not stat_overrides:
+        return base_ops_db
+    patched = copy.deepcopy(base_ops_db)
+    for oname, ov in stat_overrides.items():
+        if oname in patched:
+            for k, v in ov.items():
+                if k in patched[oname]["stats"]:
+                    patched[oname]["stats"][k] = v
+                elif k in ("elite", "level"):
+                    patched[oname][k] = v
+                elif k == "unlock_all_skills" and v:
+                    for sk in patched[oname]["skills"]:
+                        sk["unlocked"] = True
+    return patched
+
+
+def run_sim(
+    ctx,
+    plan_or_maa,
+    *,
+    cm=False,
+    skill_lv=7,
+    cm_stat_mul=1.0,
+    char_limit_override=None,
+    enemy_modifier=None,
+    reflect_ranged=False,
+    action_lag=0.0,
+    click_delay=0.0,
+    prefer_right=True,
+    stat_overrides=None,
+    strict_kalts2_no_splash=False,
+    dt=0.1,
+    max_t=360.0,
+    verbose=False,
+):
+    """
+    运行一次离散时间战斗仿真，直接兼容标准 MAA 作业 JSON 或简化 plan dict。
+    - action_lag: MAA 执行 Deploy/Retreat 动作的额外延迟（秒）
+    - click_delay: MAA SkillDaemon 盲开手动技能（skill_usage=1）的点击延迟（秒）
+    """
+    ops_db = _apply_stat_overrides(ctx.ops_db, stat_overrides)
+    spawns = ctx.build_spawns(cm=cm, cm_stat_mul=cm_stat_mul, prefer_right=prefer_right, enemy_modifier=enemy_modifier)
+    oper_cfg, actions = _normalize_plan(plan_or_maa)
+
+    char_limit = char_limit_override if char_limit_override is not None else ctx.char_limit
+    dp = float(ctx.init_cost)
+    if "德克萨斯" in oper_cfg and "德克萨斯" in ops_db:
+        tx_e = int(ops_db["德克萨斯"].get("elite", 0))
+        dp += 2.0 if tx_e >= 2 else (1.0 if tx_e >= 1 else 0.0)
+
+    ops = []
+    deploy_counter = 0
+    act_idx = 0
+    act_wait_t = 0.0
+    kills = 0
+    leaks = 0
+    life = ctx.max_life
+    leaked_list = []
+    deaths = []
+    action_log = []
+
+    snow_layers = {}
+    snow_timer = 0.0
+    t = 0.0
+    total_enemies = len(spawns)
+
+    while t <= max_t:
+        for e in spawns:
+            if not e["alive"] and not e["dead"] and not e["leaked"] and t >= e["t_spawn"] - 1e-9:
+                e["alive"] = True
+
+        if ctx.cost_inc_time > 0:
+            dp = min(99.0, dp + dt / ctx.cost_inc_time)
+
+        # Execute queued MAA actions sequentially
+        if act_idx < len(actions):
+            a = actions[act_idx]
+            atype = a.get("type", "Deploy")
+            cond_ok = True
+            if a.get("kills", 0) > kills:
+                cond_ok = False
+            if a.get("costs", 0) > dp:
+                cond_ok = False
+            if atype == "Deploy":
+                nm = a["name"]
+                base_cost = float(ops_db[nm]["stats"]["cost"])
+                if ops_db[nm]["profession"] == "SNIPER" and any(o.name == "极境" and o.alive for o in ops):
+                    base_cost -= 1.0
+                if dp < base_cost - 1e-9 or sum(1 for o in ops if o.alive) >= char_limit:
+                    cond_ok = False
+            elif atype == "Skill":
+                nm = a.get("name")
+                tgt_o = next((o for o in ops if o.name == nm and o.alive), None)
+                if not tgt_o or tgt_o.sk_active or tgt_o.sp < tgt_o.sp_cost - 1e-9:
+                    cond_ok = False
+
+            if cond_ok:
+                need_wait = a.get("pre_delay", 0.0) / 1000.0 + action_lag
+                if act_wait_t >= need_wait - 1e-9:
+                    if atype == "Deploy":
+                        nm = a["name"]
+                        base_cost = float(ops_db[nm]["stats"]["cost"])
+                        if ops_db[nm]["profession"] == "SNIPER" and any(o.name == "极境" and o.alive for o in ops):
+                            base_cost -= 1.0
+                        dp -= base_cost
+                        deploy_counter += 1
+                        sk_i, sk_u = oper_cfg[nm]
+                        op = OperatorInstance(ctx, ops_db, nm, a["location"], a["direction"], sk_i, sk_u, skill_lv, deploy_counter, t)
+                        ops.append(op)
+                        # Myrrh deploy talent: global heal 110% ATK
+                        if nm == "末药":
+                            gh = op.base_atk * 1.1
+                            for ally in ops:
+                                if ally.alive:
+                                    ally.hp = min(ally.max_hp, ally.hp + gh)
+                                    op.heal_done += gh
+                        action_log.append((round(t, 1), f"Deploy {nm}@{tuple(a['location'])} {a['direction']} (dp->{dp:.1f})"))
+                    elif atype == "Retreat":
+                        nm = a["name"]
+                        for o in ops:
+                            if o.name == nm and o.alive:
+                                o.alive = False
+                                o.retreated = True
+                                for be in o.blocked:
+                                    be["blocked_by"] = None
+                                o.blocked = []
+                                refund = math.floor(o.cost * 0.5)
+                                dp = min(99.0, dp + refund)
+                                action_log.append((round(t, 1), f"Retreat {nm} (+{refund} dp->{dp:.1f})"))
+                                break
+                    elif atype == "Skill":
+                        nm = a.get("name")
+                        tgt_o = next((o for o in ops if o.name == nm and o.alive), None)
+                        if tgt_o:
+                            tgt_o.activate_skill()
+                            action_log.append((round(t, 1), f"Skill {nm}"))
+                    elif atype == "SkillUsage":
+                        nm = a.get("name")
+                        new_u = a.get("skill_usage", 0)
+                        for o in ops:
+                            if o.name == nm and o.alive:
+                                o.skill_usage = new_u
+                        action_log.append((round(t, 1), f"SkillUsage {nm}->{new_u}"))
+                    act_idx += 1
+                    act_wait_t = 0.0
+                else:
+                    act_wait_t += dt
+
+        alive_ops = [o for o in ops if o.alive]
+
+        # Kal'tsit-alter T2: 1-hit shield + 30s HoT (50/s, 2x for Rhodes Island)
+        for kal in alive_ops:
+            if kal.name == "凯尔希·思衡托":
+                kr = kal.current_range()
+                for ally in alive_ops:
+                    if ally is not kal and ally.pos in kr and not ally.kalts2_hot_applied:
+                        ally.kalts2_hot_applied = True
+                        ally.shields += 1
+                        ally.kalts2_hot_t = 30.0
+                        ally.kalts2_hot_rate = 100.0 if ally.name in RHODES_ISLAND_OPS else 50.0
+
+        sp_aura = 0.3 if any(o.name == "白面鸮" and o.alive for o in alive_ops) else 0.0
+        active_enemies = [e for e in spawns if e["alive"] and not e["dead"] and not e["leaked"]]
+        visible_enemies = [e for e in active_enemies if not e["hidden"]]
+
+        # Update operators & SP
+        for o in alive_ops:
+            o.t_elapsed = t - o.t_deploy
+            if o.huang_lock_t > 0:
+                o.huang_lock_t = max(0.0, o.huang_lock_t - dt)
+            if o.sbell_self_freeze_t > 0:
+                o.sbell_self_freeze_t = max(0.0, o.sbell_self_freeze_t - dt)
+            if o.barrier_t > 0:
+                o.barrier_t = max(0.0, o.barrier_t - dt)
+            if o.sakiko_fever_t > 0:
+                o.sakiko_fever_t = max(0.0, o.sakiko_fever_t - dt)
+            if o.kalts2_hot_t > 0:
+                o.kalts2_hot_t = max(0.0, o.kalts2_hot_t - dt)
+                o.hp = min(o.max_hp, o.hp + o.kalts2_hot_rate * dt)
+
+            # Ash deploy flashbang (3s AoE stun)
+            if o.name == "灰烬" and not o.flash_used:
+                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in o.base_range]
+                if in_r:
+                    o.flash_used = True
+                    tgt = min(in_r, key=lambda x: x["rem_dist"])
+                    for e2 in visible_enemies:
+                        if math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.1:
+                            e2["stun_t"] = max(e2["stun_t"], 3.0)
+
+            # Pram-alter snow generation every 5.5s
+            if o.name == "圣聆初雪":
+                snow_timer += dt
+                if snow_timer >= 5.5 - 1e-9:
+                    snow_timer -= 5.5
+                    for tile_pt in o.base_range:
+                        if tile_pt in ctx.walkable:
+                            snow_layers[tile_pt] = min(5, snow_layers.get(tile_pt, 0) + 1)
+
+            if o.sk_active:
+                if o.chant > 0:
+                    o.chant = max(0.0, o.chant - dt)
+                    if o.name == "予愿安洁莉娜" and o.skill_idx == 2 and o.chant <= 1e-9 and not o.lev_applied:
+                        o.lev_applied = True
+                        lev_d = o.bb.get("buff_duration_levitate", 12.0 if o.skill_lv >= 7 else 10.0)
+                        for e2 in visible_enemies:
+                            if e2["motion"] == "WALK" and (int(round(e2["x"])), int(round(e2["y"]))) in o.skill_range:
+                                eff_d = lev_d * 0.5 if e2["mass"] >= 4 else lev_d
+                                e2["levitate_t"] = max(e2["levitate_t"], eff_d)
+                                if e2["blocked_by"]:
+                                    if e2 in e2["blocked_by"].blocked:
+                                        e2["blocked_by"].blocked.remove(e2)
+                                    e2["blocked_by"] = None
+                if o.name in ("桃金娘", "极境") and o.skill_idx == 1:
+                    dp = min(99.0, dp + (o.bb.get("value", 14.0) / o.dur) * dt)
+                if o.dur > 0:
+                    o.sk_rem -= dt
+                    if o.sk_rem <= 1e-9:
+                        o.sk_active = False
+                        o.sk_rem = 0.0
+            else:
+                if o.sp_type == "INCREASE_WITH_TIME":
+                    if o.max_charges > 1:
+                        if o.charges < o.max_charges:
+                            o.sp += (1.0 + sp_aura) * dt
+                            if o.sp >= o.sp_cost - 1e-9:
+                                o.charges += 1
+                                o.sp = 0.0
+                    else:
+                        o.sp = min(o.sp_cost, o.sp + (1.0 + sp_aura) * dt)
+                        if o.sp >= o.sp_cost - 1e-9:
+                            if o.name in ("讯使", "芬") and o.skill_idx == 1:
+                                dp = min(99.0, dp + o.bb.get("cost", 9.0))
+                                o.sp = 0.0
+                                o.sk_activations += 1
+                            elif o.skill_type == "AUTO" and o.name not in ("塞雷娅", "艾雅法拉", "末药", "闪灵"):
+                                o.activate_skill()
+                            elif o.skill_type == "MANUAL" and o.skill_usage == 1:
+                                o.blind_delay += dt
+                                if o.blind_delay >= click_delay - 1e-9:
+                                    o.blind_delay = 0.0
+                                    o.activate_skill()
+                        else:
+                            o.blind_delay = 0.0
+
+            # Saria S2 auto AoE heal
+            if o.name == "塞雷娅" and o.skill_idx == 2 and o.sp >= o.sp_cost - 1e-9:
+                injured = [a for a in alive_ops if a.pos in o.skill_range and a.hp < a.max_hp - 1e-6]
+                if injured:
+                    amt = o.eff_atk(alive_ops) * o.bb.get("heal_scale", 1.1)
+                    for a in injured:
+                        a.hp = min(a.max_hp, a.hp + amt)
+                        o.heal_done += amt
+                        if o.elite >= 2 and not a.sk_active:
+                            a.sp = min(a.sp_cost, a.sp + 1.0)
+                    o.sp = 0.0
+                    o.sk_activations += 1
+
+        # Update enemies
+        for e in active_enemies:
+            for k in ("res_debuff_t", "cold_t", "freeze_t", "sluggish_t", "stun_t", "levitate_t"):
+                if e[k] > 0:
+                    e[k] = max(0.0, e[k] - dt)
+            if not e["hidden"]:
+                if e["drain"] > 0:
+                    e["hp"] -= e["drain"] * dt
+                if e["regen"] > 0:
+                    e["hp"] = min(e["max_hp"], e["hp"] + e["regen"] * dt)
+
+                cur_tile = (int(round(e["x"])), int(round(e["y"])))
+                if e["motion"] == "WALK" and e["levitate_t"] <= 0:
+                    layers = snow_layers.get(cur_tile, 0)
+                    if cur_tile != e["last_snow_tile"]:
+                        if e["last_snow_tile"] is not None and snow_layers.get(e["last_snow_tile"], 0) > 0:
+                            snow_layers[e["last_snow_tile"]] = 0
+                            sbell_on = next((o for o in alive_ops if o.name == "圣聆初雪" and o.sk_active), None)
+                            if sbell_on:
+                                if e["cold_t"] > 0:
+                                    e["freeze_t"] = max(e["freeze_t"], 2.0)
+                                e["cold_t"] = max(e["cold_t"], 5.0)
+                        e["last_snow_tile"] = cur_tile
+                        if layers > 0:
+                            sbell = next((o for o in alive_ops if o.name == "圣聆初雪"), None)
+                            if sbell:
+                                eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                                sd = arts_dmg(sbell.eff_atk(alive_ops) * 0.75, eres)
+                                e["hp"] -= sd
+                                sbell.dmg_dealt += sd
+                    if layers > 0:
+                        sbell = next((o for o in alive_ops if o.name == "圣聆初雪" and o.sk_active), None)
+                        if sbell:
+                            eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                            sd = arts_dmg(sbell.eff_atk(alive_ops) * 0.20 * dt, eres)
+                            e["hp"] -= sd
+                            sbell.dmg_dealt += sd
+
+                if e["levelType"] in ("ELITE", "BOSS") and not e["wanted"]:
+                    for o in alive_ops:
+                        if o.name in ("蕾缪安", "能天使") and cur_tile in o.current_range():
+                            e["wanted_t"] += dt
+                            if e["wanted_t"] >= 8.0:
+                                e["wanted"] = True
+                            break
+
+                if e["hp"] <= 0:
+                    e["dead"] = True
+                    e["alive"] = False
+                    if e["blocked_by"]:
+                        if e in e["blocked_by"].blocked:
+                            e["blocked_by"].blocked.remove(e)
+                        e["blocked_by"] = None
+                    kills += 1
+                    continue
+
+            if e["blocked_by"] is not None:
+                bop = e["blocked_by"]
+                if (not bop.alive) or (bop.current_block() < len(bop.blocked)) or e["levitate_t"] > 0 or e["hidden"]:
+                    if e in bop.blocked:
+                        bop.blocked.remove(e)
+                    e["blocked_by"] = None
+
+            if not e["hidden"] and e["blocked_by"] is None and e["motion"] == "WALK" and e["levitate_t"] <= 0:
+                for o in alive_ops:
+                    if o.position == "MELEE" and len(o.blocked) < o.current_block():
+                        if math.hypot(e["x"] - o.x, e["y"] - o.y) <= 0.45:
+                            e["blocked_by"] = o
+                            o.blocked.append(e)
+                            break
+
+            if e["blocked_by"] is None and e["stun_t"] <= 0 and e["freeze_t"] <= 0 and e["levitate_t"] <= 0:
+                spd_mul = 1.0
+                if not e["hidden"] and e["motion"] == "WALK":
+                    cur_tile = (int(round(e["x"])), int(round(e["y"])))
+                    layers = snow_layers.get(cur_tile, 0)
+                    if layers > 0:
+                        spd_mul *= max(0.2, 1.0 - 0.12 * layers)
+                if e["sluggish_t"] > 0:
+                    spd_mul *= 0.2
+                eff_spd = max(0.01, e["spd"] * spd_mul)
+                rem_dt = dt
+                while rem_dt > 1e-9 and e["seg_i"] < len(e["segs"]):
+                    kind, u, v, val = e["segs"][e["seg_i"]]
+                    if kind in ("WAIT", "WAIT_HIDDEN"):
+                        need = val - e["seg_prog"]
+                        if rem_dt >= need:
+                            rem_dt -= need
+                            e["seg_i"] += 1
+                            e["seg_prog"] = 0.0
+                        else:
+                            e["seg_prog"] += rem_dt
+                            rem_dt = 0.0
+                    elif kind == "DISAPPEAR":
+                        e["hidden"] = True
+                        e["seg_i"] += 1
+                        e["seg_prog"] = 0.0
+                    elif kind == "APPEAR":
+                        e["hidden"] = False
+                        e["x"], e["y"] = float(v[0]), float(v[1])
+                        e["seg_i"] += 1
+                        e["seg_prog"] = 0.0
+                    elif kind == "MOVE":
+                        dist_step = eff_spd * rem_dt
+                        need_dist = val - e["seg_prog"]
+                        if dist_step >= need_dist:
+                            rem_dt -= need_dist / eff_spd
+                            e["x"], e["y"] = float(v[0]), float(v[1])
+                            e["rem_dist"] = max(0.0, e["rem_dist"] - need_dist)
+                            e["seg_i"] += 1
+                            e["seg_prog"] = 0.0
+                        else:
+                            e["seg_prog"] += dist_step
+                            frac = e["seg_prog"] / val
+                            e["x"] = u[0] + (v[0] - u[0]) * frac
+                            e["y"] = u[1] + (v[1] - u[1]) * frac
+                            e["rem_dist"] = max(0.0, e["rem_dist"] - dist_step)
+                            rem_dt = 0.0
+                if e["seg_i"] >= len(e["segs"]):
+                    e["leaked"] = True
+                    e["alive"] = False
+                    leaks += 1
+                    life -= e["lp"]
+                    leaked_list.append((round(t, 1), e["name"], e["end"], round(e["hp"], 1)))
+
+        visible_enemies = [e for e in spawns if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"]]
+        alive_ops = [o for o in ops if o.alive]
+
+        # Operator attacks & heals
+        for o in alive_ops:
+            if o.sbell_self_freeze_t > 0 or o.chant > 0:
+                continue
+            if o.name in ("桃金娘", "极境") and o.sk_active:
+                continue
+            if o.name == "圣聆初雪" and not o.sk_active:
+                continue
+
+            o.atk_cd = max(0.0, o.atk_cd - dt)
+            rng = o.current_range()
+            atk_val = o.eff_atk(alive_ops)
+            interval = o.eff_bat() / (o.eff_aspd(alive_ops) / 100.0)
+
+            # Lemuen S2 aiming tick (runs even while atk_cd <= 0)
+            if o.name == "蕾缪安" and o.skill_idx == 2 and o.sk_active and o.atk_cd <= 1e-9:
+                wanted_list = [e for e in visible_enemies if e["wanted"]]
+                if wanted_list:
+                    if o.aim_target not in wanted_list:
+                        o.aim_target = min(wanted_list, key=lambda x: x["rem_dist"])
+                        o.aim_t = 0.0
+                    o.aim_t += dt
+                    max_aim = o.bb.get("attack@aim_duration", 3.0)
+                    s0 = o.bb.get("attack@main_atk_scale", 1.8)
+                    s1 = o.bb.get("attack@fin_atk_scale", 3.9)
+                    cur_scale = s0 + (s1 - s0) * min(1.0, o.aim_t / max_aim)
+                    pred_atk = atk_val * cur_scale
+                    if o.aim_t >= max_aim - 1e-9 or pred_atk >= (o.aim_target["hp"] + o.aim_target["def"]):
+                        d = phys_dmg(pred_atk, o.aim_target["def"]) * 1.15
+                        o.aim_target["hp"] -= d
+                        o.dmg_dealt += d
+                        o.ammo -= 1
+                        o.aim_t = 0.0
+                        o.aim_target = None
+                        o.atk_cd = interval
+                        if o.ammo <= 0:
+                            o.sk_active = False
+                    continue
+
+            if o.atk_cd > 1e-9:
+                continue
+
+            if o.profession == "MEDIC":
+                if o.name == "凯尔希·思衡托" and o.skill_idx == 2 and o.sk_active:
+                    in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                    if in_r:
+                        tgt = min(in_r, key=lambda x: x["rem_dist"])
+                        tdmg = atk_val * o.bb.get("attack@atk_scale", 3.5)
+                        theal = atk_val * o.bb.get("attack@heal_scale", 1.7)
+                        for e2 in visible_enemies:
+                            if (e2 is tgt) or (not strict_kalts2_no_splash and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.25):
+                                e2["hp"] -= tdmg
+                                e2["sluggish_t"] = max(e2["sluggish_t"], 5.0)
+                                o.dmg_dealt += tdmg
+                        if not strict_kalts2_no_splash:
+                            for a2 in alive_ops:
+                                if math.hypot(a2.x - tgt["x"], a2.y - tgt["y"]) <= 1.55:
+                                    a2.hp = min(a2.max_hp, a2.hp + theal)
+                                    o.heal_done += theal
+                        o.ammo -= 1
+                        o.atk_cd = interval
+                        if o.ammo <= 0:
+                            o.sk_active = False
+                    continue
+
+                inj = [a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6]
+                if inj:
+                    inj.sort(key=lambda x: x.hp / x.max_hp)
+                    if o.name == "白面鸮":
+                        for a in inj[:3]:
+                            a.hp = min(a.max_hp, a.hp + atk_val)
+                            o.heal_done += atk_val
+                    elif o.name == "末药" and o.skill_idx == 1 and o.charges > 0:
+                        o.charges -= 1
+                        sc = o.bb.get("heal_scale", 1.12)
+                        for a in inj[:2]:
+                            a.hp = min(a.max_hp, a.hp + atk_val * sc)
+                            o.heal_done += atk_val * sc
+                    elif o.name == "闪灵" and o.skill_idx == 2 and o.charges > 0:
+                        o.charges -= 1
+                        a = inj[0]
+                        a.hp = min(a.max_hp, a.hp + atk_val)
+                        o.heal_done += atk_val
+                        a.barrier_hp = atk_val * o.bb.get("atk_scale", 0.35)
+                        a.barrier_def_mul = o.bb.get("def", 0.35)
+                        a.barrier_t = o.bb.get("duration", 3.0)
+                    else:
+                        a = inj[0]
+                        a.hp = min(a.max_hp, a.hp + atk_val)
+                        o.heal_done += atk_val
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "圣聆初雪":
+                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                if in_r:
+                    scale = o.bb.get("attack@atk_scale_s2", 3.5)
+                    for e in in_r:
+                        eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                        d = arts_dmg(atk_val * scale, eres)
+                        e["hp"] -= d
+                        o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "予愿安洁莉娜":
+                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                if o.skill_idx == 2 and o.sk_active:
+                    if in_r:
+                        in_r.sort(key=lambda x: x["rem_dist"])
+                        max_t_cnt = int(o.bb.get("attack@max_target", 5))
+                        for e in in_r[:max_t_cnt]:
+                            eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                            ex = 0.35 if e["mass"] <= 3 else 0.25
+                            d = arts_dmg(atk_val, eres) + arts_dmg(atk_val * ex, eres)
+                            e["hp"] -= d
+                            o.dmg_dealt += d
+                        o.atk_cd = interval
+                else:
+                    cands = [e for e in in_r if e["motion"] == "WALK" and e["levitate_t"] <= 0]
+                    tgt = o.blocked[0] if o.blocked else (min(cands, key=lambda x: x["rem_dist"]) if cands else None)
+                    if tgt:
+                        eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                        ex = 0.35 if tgt["mass"] <= 3 else 0.25
+                        d = phys_dmg(atk_val, tgt["def"]) + arts_dmg(atk_val * ex, eres)
+                        tgt["hp"] -= d
+                        o.dmg_dealt += d
+                        o.atk_cd = interval
+                continue
+
+            if o.name == "蕾缪安":
+                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng or e["wanted"]]
+                if in_r:
+                    tgt = min(in_r, key=lambda x: (x["def"], x["rem_dist"]))
+                    d = phys_dmg(atk_val, tgt["def"]) * (1.15 if tgt["wanted"] else 1.0)
+                    tgt["hp"] -= d
+                    o.dmg_dealt += d
+                    o.atk_cd = interval
+                    if o.skill_idx == 2 and o.sk_active:
+                        o.ammo -= 1
+                        if o.ammo <= 0:
+                            o.sk_active = False
+                continue
+
+            if o.name == "艾雅法拉":
+                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                if in_r:
+                    if o.skill_idx == 3 and o.sk_active:
+                        in_r.sort(key=lambda x: x["rem_dist"])
+                        for e2 in in_r[:int(o.bb.get("attack@max_target", 5))]:
+                            eres = e2["res"] * (1.0 - (e2["res_debuff_val"] if e2["res_debuff_t"] > 0 else 0.0))
+                            d = arts_dmg(atk_val, eres)
+                            e2["hp"] -= d
+                            o.dmg_dealt += d
+                    else:
+                        tgt = min(in_r, key=lambda x: x["rem_dist"])
+                        if o.skill_idx == 2 and o.charges > 0:
+                            o.charges -= 1
+                            s_main = o.bb.get("fk", 3.1)
+                            s_spl = o.bb.get("atk_scale_2", 1.55)
+                            r_deb = abs(o.bb.get("magic_resistance", -0.2))
+                            for e2 in visible_enemies:
+                                if e2 is tgt:
+                                    e2["res_debuff_val"] = max(e2["res_debuff_val"], r_deb)
+                                    e2["res_debuff_t"] = 6.0
+                                    d = arts_dmg(atk_val * s_main, e2["res"] * (1.0 - e2["res_debuff_val"]))
+                                    e2["hp"] -= d
+                                    o.dmg_dealt += d
+                                elif math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.25:
+                                    e2["res_debuff_val"] = max(e2["res_debuff_val"], r_deb)
+                                    e2["res_debuff_t"] = 6.0
+                                    d = arts_dmg(atk_val * s_spl, e2["res"] * (1.0 - e2["res_debuff_val"]))
+                                    e2["hp"] -= d
+                                    o.dmg_dealt += d
+                        else:
+                            eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                            d = arts_dmg(atk_val, eres)
+                            tgt["hp"] -= d
+                            o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "灰烬":
+                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                if in_r:
+                    tgt = min(in_r, key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]))
+                    hits = 2 if (o.skill_idx == 1 and o.sk_active) else 1
+                    for _ in range(hits):
+                        d = phys_dmg(atk_val, tgt["def"])
+                        tgt["hp"] -= d
+                        o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "能天使":
+                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                if in_r:
+                    tgt = min(in_r, key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]))
+                    if o.skill_idx == 2 and o.sk_active:
+                        sc = o.bb.get("attack@atk_scale", 1.1)
+                        d = 4 * phys_dmg(atk_val * sc, tgt["def"])
+                    else:
+                        d = phys_dmg(atk_val, tgt["def"])
+                    tgt["hp"] -= d
+                    o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "迷迭香":
+                in_r = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                if in_r:
+                    tgt = min(in_r, key=lambda x: x["rem_dist"])
+                    rad = 1.5 if (o.skill_idx == 2 and o.sk_active) else 1.0
+                    aftershocks = 3 if (o.skill_idx == 2 and o.sk_active) else 1
+                    for e2 in visible_enemies:
+                        if e2["motion"] == "WALK" and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= rad:
+                            eff_d = max(0.0, e2["def"] - 90.0)
+                            d = phys_dmg(atk_val, eff_d) + aftershocks * phys_dmg(atk_val * 0.5, eff_d)
+                            e2["hp"] -= d
+                            o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "斩业星熊":
+                tgt = o.blocked[0] if o.blocked else None
+                if tgt is None:
+                    cands = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                    tgt = min(cands, key=lambda x: x["rem_dist"]) if cands else None
+                if tgt:
+                    if o.sk_active:
+                        eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                        d = arts_dmg(atk_val, eres)
+                    else:
+                        d = phys_dmg(atk_val, tgt["def"])
+                    tgt["hp"] -= d
+                    o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "丰川祥子":
+                if o.blocked:
+                    tgt, is_r = o.blocked[0], False
+                else:
+                    in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                    tgt, is_r = (min(in_r, key=lambda x: x["rem_dist"]), True) if in_r else (None, False)
+                if tgt:
+                    o.sakiko_notes = min(10, o.sakiko_notes + 1)
+                    def_pen = 0.03 * o.sakiko_notes
+                    hits = 2 if o.sakiko_fever_t > 0 else 1
+                    for _ in range(hits):
+                        d = phys_dmg(atk_val * (0.8 if is_r else 1.0), tgt["def"] * (1.0 - def_pen))
+                        tgt["hp"] -= d
+                        o.dmg_dealt += d
+                    if o.sakiko_fever_t <= 0:
+                        o.sakiko_fever += 3.0 * hits
+                        if o.sakiko_fever >= 100.0:
+                            o.sakiko_fever = 0.0
+                            o.sakiko_fever_t = 15.0
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "煌":
+                if o.blocked:
+                    tgts = list(o.blocked)
+                else:
+                    in_r = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                    in_r.sort(key=lambda x: x["rem_dist"])
+                    tgts = in_r[:o.current_block()]
+                if tgts:
+                    for tgt in tgts:
+                        d = phys_dmg(atk_val, tgt["def"])
+                        tgt["hp"] -= d
+                        o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "塞雷娅":
+                if o.blocked:
+                    tgt = o.blocked[0]
+                    d = phys_dmg(atk_val, tgt["def"])
+                    tgt["hp"] -= d
+                    o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            if o.name == "史尔特尔":
+                in_r = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                if in_r:
+                    in_r.sort(key=lambda x: x["rem_dist"])
+                    tgts = in_r[:2] if (o.skill_idx == 2 and o.sk_active) else in_r[:1]
+                    bonus = 1.5 if (o.skill_idx == 2 and o.sk_active and len(tgts) == 1) else 1.0
+                    for tgt in tgts:
+                        eres = max(0.0, tgt["res"] - 12.0) * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                        d = arts_dmg(atk_val * bonus, eres)
+                        tgt["hp"] -= d
+                        o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            # Generic fallback
+            tgt = o.blocked[0] if o.blocked else None
+            if tgt is None:
+                cands = [
+                    e for e in visible_enemies
+                    if (o.position == "RANGED" or (e["motion"] == "WALK" and e["levitate_t"] <= 0))
+                    and (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
+                tgt = min(cands, key=lambda x: x["rem_dist"]) if cands else None
+            if tgt:
+                if o.profession == "CASTER":
+                    eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                    d = arts_dmg(atk_val, eres)
+                else:
+                    d = phys_dmg(atk_val, tgt["def"])
+                tgt["hp"] -= d
+                o.dmg_dealt += d
+                o.atk_cd = interval
+
+        # Clean dead enemies
+        for e in spawns:
+            if e["alive"] and not e["dead"] and e["hp"] <= 0:
+                e["dead"] = True
+                e["alive"] = False
+                if e["blocked_by"]:
+                    if e in e["blocked_by"].blocked:
+                        e["blocked_by"].blocked.remove(e)
+                    e["blocked_by"] = None
+                kills += 1
+
+        # Enemy attacks
+        visible_enemies = [e for e in spawns if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"]]
+        alive_ops = [o for o in ops if o.alive]
+        for e in visible_enemies:
+            if e["stun_t"] > 0 or e["freeze_t"] > 0 or e["levitate_t"] > 0:
+                continue
+            e_aspd = 70.0 if e["cold_t"] > 0 else 100.0
+            e["atk_cd"] = max(0.0, e["atk_cd"] - dt)
+            if e["atk_cd"] > 1e-9:
+                continue
+            tgt_op = None
+            if e["blocked_by"] is not None and e["blocked_by"].alive:
+                tgt_op = e["blocked_by"]
+            elif e["ranged"]:
+                cands = [o for o in alive_ops if math.hypot(e["x"] - o.x, e["y"] - o.y) <= e["range_r"] + 1e-6]
+                if cands:
+                    tgt_op = max(cands, key=lambda x: x.deploy_order)
+            if tgt_op is not None:
+                tgt_op.take_damage(e["atk"], e["dmg_type"], alive_ops, attacker=e, reflect_ranged=reflect_ranged)
+                e["atk_cd"] = e["bat"] / (e_aspd / 100.0)
+                if not tgt_op.alive:
+                    deaths.append((round(t, 1), tgt_op.name, e["name"], (round(e["x"], 1), round(e["y"], 1))))
+                    for be in tgt_op.blocked:
+                        be["blocked_by"] = None
+                    tgt_op.blocked = []
+                if e["hp"] <= 0 and not e["dead"]:
+                    e["dead"] = True
+                    e["alive"] = False
+                    if e["blocked_by"]:
+                        if e in e["blocked_by"].blocked:
+                            e["blocked_by"].blocked.remove(e)
+                        e["blocked_by"] = None
+                    kills += 1
+
+        if kills + leaks == total_enemies:
+            break
+        t += dt
+
+    res = {
+        "cm": cm,
+        "skill_lv": skill_lv,
+        "t_end": round(t, 1),
+        "total": total_enemies,
+        "kills": kills,
+        "leaks": leaks,
+        "life": life,
+        "leaked_list": leaked_list,
+        "deaths": deaths,
+        "all_actions_done": (act_idx == len(actions)),
+        "action_log": action_log,
+        "op_stats": [
+            {
+                "name": o.name,
+                "pos": o.pos,
+                "min_hp": round(o.min_hp, 1),
+                "max_hp": round(o.max_hp, 1),
+                "min_pct": round(o.min_hp_pct * 100, 1),
+                "hits": o.hits_taken,
+                "dmg": round(o.dmg_dealt, 0),
+                "heal": round(o.heal_done, 0),
+                "sk_act": o.sk_activations,
+                "dead": o.dead,
+                "ego": o.hsgma_ego_triggered,
+                "sbell_rev": o.sbell_revive_used,
+            }
+            for o in ops
+        ],
+    }
+    if verbose:
+        mode = f"{'CM' if cm else 'Normal'} Lv{skill_lv} (lag={action_lag}s, click={click_delay}s)"
+        print(f"=== {mode}: kills={kills}/{total_enemies} leaks={leaks} deaths={len(deaths)} t={t:.1f}s done={res['all_actions_done']} ===")
+        if leaked_list:
+            print("  LEAKED:", leaked_list)
+        if deaths:
+            print("  DEATHS:", deaths)
+        for st in res["op_stats"]:
+            print(
+                f"  {st['name']:<8}@{str(st['pos']):<6}: minHP={st['min_hp']:6.1f}/{st['max_hp']:6.1f} "
+                f"({st['min_pct']:5.1f}%) hits={st['hits']:3d} dmg={st['dmg']:7.0f} heal={st['heal']:6.0f} sk={st['sk_act']:2d}"
+            )
+    return res
+
+
+def run_stress_matrix(
+    ctx,
+    maa_json,
+    *,
+    lags=(0.0, 1.0, 1.5),
+    prefer_rights=(True, False),
+    click_delay=0.0,
+    cm_stat_mul=1.0,
+    enemy_modifier=None,
+    forbid_revive=True,
+):
+    """标准四档 × 延迟 × 寻路偏好压力测试矩阵，返回 (all_pass, results)。"""
+    all_pass = True
+    results = []
+    for pr in prefer_rights:
+        for lag in lags:
+            for cm in (False, True):
+                for slv in (7, 4):
+                    r = run_sim(
+                        ctx,
+                        maa_json,
+                        cm=cm,
+                        skill_lv=slv,
+                        cm_stat_mul=cm_stat_mul,
+                        enemy_modifier=enemy_modifier,
+                        action_lag=lag,
+                        click_delay=click_delay,
+                        prefer_right=pr,
+                    )
+                    min_st = min(r["op_stats"], key=lambda x: x["min_pct"]) if r["op_stats"] else {"min_pct": 100.0, "name": "-"}
+                    rev = any(st["sbell_rev"] or st["ego"] for st in r["op_stats"])
+                    ok = (
+                        r["kills"] == r["total"]
+                        and r["leaks"] == 0
+                        and len(r["deaths"]) == 0
+                        and r["all_actions_done"]
+                        and (not forbid_revive or not rev)
+                    )
+                    if not ok:
+                        all_pass = False
+                    tag = f"{'R' if pr else 'L'} {'CM' if cm else 'N '} Lv{slv} lag={lag:.1f}s"
+                    print(
+                        f"  [{'PASS' if ok else 'FAIL'}] {tag:<19}: "
+                        f"kills={r['kills']}/{r['total']} leaks={r['leaks']} deaths={len(r['deaths'])} "
+                        f"rev={rev} minHP={min_st['min_pct']:5.1f}%({min_st['name']}) t={r['t_end']}s"
+                    )
+                    results.append((tag, ok, r))
+    return all_pass, results

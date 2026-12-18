@@ -1,0 +1,160 @@
+# 首次使用环境检查与引导（每次新对话最先执行）
+
+每次开始新对话或处理任何关卡请求前，**先在沙箱内运行** `python -B data/scripts/extract_data.py --check-env` 检查个人环境是否就绪：
+
+- **若返回退出码 `1`（缺少个人配置或干员箱）**：**不要猜测干员练度或凭记忆硬打**，立即按以下清晰步骤引导用户完成首次配置（完整说明亦见 `README.md`），并暂停等待用户完成或提供路径：
+  1. **配置明日方舟本地 `gamedata` 目录（`user/config.json`）**：
+     - 提示用户准备包含 `excel/` 与 `levels/` 的国服 `gamedata` 目录（可使用任意数据来源，例如从以下任一开源仓库加 `--depth 1` clone 到本地，或仅检出 `excel/` 与 `levels/`）：
+       - `https://github.com/Kengxxiao/ArknightsGameData`（目录：`zh_CN/gamedata`）
+       - `https://github.com/ArknightsAssets/ArknightsGamedata`（目录：`cn/gamedata`）
+     - 提示用户复制 `data/config.example.json` 为 `user/config.json`，将 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（例如 `D:\\Project\\ArknightsGameData\\zh_CN\\gamedata`、`D:\\Project\\ArknightsGamedata\\cn\\gamedata` 或其他来源的 `gamedata` 路径）；也可以请用户直接告知本地路径由你代为写入，或在用户同意后协助执行 `git clone`。
+  2. **导出个人干员箱（`user/Arknights_OperBox_Export.json`）**：
+     - 提示用户打开 **MAA → 小工具 → 干员识别 → 导出到 JSON**，并将导出的 `Arknights_OperBox_Export.json` 保存到 `user/Arknights_OperBox_Export.json`。
+  3. **完成初始化与校验**：
+     - 以上两项就绪后，运行 `python -B data/scripts/extract_data.py --box` 生成 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（若读取外部游戏数据目录需要跳过沙箱，仅该单次只读提取命令在沙箱外执行）。
+- **若返回退出码 `2`（配置与干员箱均已存在，仅解析缓存缺失或过期）**：直接运行 `python -B data/scripts/extract_data.py --box` 同步缓存后继续任务。
+- **若返回退出码 `0`（全部就绪）**：直接进入标准工作流。
+
+# 明日方舟数据
+
+根目录（`gamedata`）：由 `user/config.json` 中的 `arknights_gamedata_dir` 配置（模板见 `data/config.example.json`），直接指向包含 `excel/` 与 `levels/` 的 `gamedata` 目录；可使用来自不同来源的国服解包数据（如 `Kengxxiao/ArknightsGameData` 的 `zh_CN/gamedata`、`ArknightsAssets/ArknightsGamedata` 的 `cn/gamedata` 或其他解包源）。
+
+核心数据文件（均相对于 `arknights_gamedata_dir`）：
+- **关卡表**：`excel/stage_table.json`（用于将关卡 code 如 `6-1`/`6-2` 与 `stageId`、突袭关 `#f#` 及 `levelId` 关联）
+- **地图与波次数据**：`levels/<levelId.lower()>.json`
+  - 主线：`levels/obt/main/`（如 `level_main_06-01.json`）
+  - 支线/资源/危机合约等：`levels/obt/` 下的 `campaign`、`crisis`、`hard`、`memory`、`weekly` 等目录
+  - 活动关卡：`levels/activities/`，包含 `act*` 开头的各活动目录
+  - 包含 `mapData`（地图格子）、`options`（部署上限、费用、生命点、`moveMultiplier`）、`runes`（突袭/词条加成）、`predefines`（预置装置/干员）、`routes`（路线）及 `waves`（波次）。
+- **敌方数据**：
+  - 详细属性数据库：`levels/enemydata/enemy_database.json`（需读取全部 `m_defined` 属性，含 `hpRecoveryPerSec`、`talentBlackboard` 如狂暴宿主持续掉血 `periodic_damage.damage`、`skills` 等，并合并关卡 `enemyDbRefs[].overwrittenData` 的覆写项）
+  - 敌人图鉴/手册：`excel/enemy_handbook_table.json`（伤害类型 `damageType`、特殊能力描述）
+- **干员与技能数据**：
+  - 干员表：`excel/character_table.json`（各精英阶段 `phases[].attributesKeyFrames`、潜能 `potentialRanks`、天赋 `talents`、特性 `trait`、召唤物 `token_*`）
+  - 技能表：`excel/skill_table.json`（各等级倍率/技力/持续时间/范围 `rangeId`、触发类型 `skillType`: `AUTO`/`MANUAL`/`PASSIVE`、回复类型 `spType`）
+  - 攻击范围表：`excel/range_table.json`
+
+# 明日方舟百科
+
+[PRTS](https://prts.wiki) 使用 MediaWiki 构建，API 端点为 [PRTS API](https://prts.wiki/api.php)。
+
+# 队伍编排与当前干员练度
+
+- 最多可以携带 **12** 个干员。
+- 个人干员箱与解析缓存统一存放于顶层 `user/` 目录：
+  - 原始导出：`user/Arknights_OperBox_Export.json`（及可选 `.md` / `.csv`）。
+  - 全量解析缓存：`user/owned_operators_full.json`、`user/owned_operators_summary.txt`。
+- **读取注意**：
+  - `user/Arknights_OperBox_Export.json` 包含 **UTF-8 BOM**，Python 读取必须使用 `encoding="utf-8-sig"`。
+  - 导出文件包含 `id`、`name`、`elite`、`level`、`own`、`potential`、`rarity`，**不含技能等级与模组信息**；设计攻略时须同时按技能 7 级和保守 4 级校核，不依赖专三或模组。
+  - 每次新对话先检查 `user/Arknights_OperBox_Export.json` 修改时间/校验值（`user/owned_operators_full.json` 含 `source_meta` 记录 sha256），若已更新须运行 `python -B data/scripts/extract_data.py --box` 重建 `user/` 下缓存。
+
+# MAA 作业示例与格式规范
+
+- 参考模板：`data/homework.jsonc`（完整字段说明）、`data/homework_minimal.json`（标准 JSON 最小骨架）；本地已生成的成品存放在 `homework/`（不纳入 Git 跟踪）。
+- 最终生成的文件必须保存为标准 `json` 格式至 `homework/<关卡>.json`，**严禁注释或尾逗号**，MAA 不支持 `jsonc`。
+- 字段规范：
+  - `stage_name`：使用唯一关卡 code（如 `"6-1"`、`"6-2"`）。
+  - `minimum_required`：`"v6.7.0"`。
+  - `difficulty`：`1` 仅普通、`2` 仅突袭、`3` 普通与突袭通用。
+  - **`skill_usage` 避坑规范**：
+    - `AUTO` 全自动触发技能（如圣聆初雪 2 技能、塞雷娅 2 技能、斩业星熊 1/2 技能、艾雅法拉 2 技能、末药 1 技能、煌 2 技能）**必须填 `0`**；特别是**可手动关闭的永续自动技能（如圣聆初雪 S2）**，若填 `1` 会导致 MAA 误触关闭技能。
+    - 切换形态型技能若全程保持初始形态（如丰川祥子 2 技能默认钢琴）填 **`0`**。
+    - 好了就开的手动技能（如桃金娘 1 技能、极境 1 技能、白面鸮 2 技能、蕾缪安 2 技能）填 **`1`**。
+    - 仅用于触发编队被动天赋不上场的干员（如德克萨斯初始费用天赋）可放入 `opers`（`skill_usage: 0`）且不写入 `actions`。
+
+# MAA 坐标映射（已通过实机截图与 6-1/6-2 通关验证）
+
+- **MAA 坐标 `[x, y]`**：`(x, y) = (列, 行)`，从 `0` 开始，原点 `(0, 0)` 在**左上角**，`x` 向右递增，`y` 向下递增。
+- **地图网格 `mapData.map[y][x]`**：**直接对应 MAA `[x, y]`，不要翻转**。
+  - 地块校验：`tiles[mapData.map[y][x]]` 的 `buildableType` 必须与干员 `position` 一致——`MELEE`（近战位，如 `tile_road`）或 `RANGED`（高台位，如 `tile_wall`）；`tile_floor`、`tile_forbidden` 不可部署。
+- **敌人路线 `routes`（关键易错点！）**：
+  - 关卡 JSON 中 `routes[].startPosition`、`endPosition`、`checkpoints[].position` 的 `{"row": r, "col": c}` 使用 Unity 坐标系（**`row = 0` 在最底行，`row = rows - 1` 在最顶行**）。
+  - 换算为 MAA 坐标必须做垂直翻转：**`MAA x = col`，`MAA y = (rows - 1) - row`**。
+  - 自检方法：换算后的 `startPosition` 必落在 `tile_start`/`tile_flystart`，`endPosition` 必落在 `tile_end`。
+- **攻击/治疗范围 `range_table.json` 旋转换算**（原始 `(col, row)` 默认朝右，MAA `y` 轴向下）：
+  - `Right`: `(dx, dy) = (col, -row)`
+  - `Left`: `(dx, dy) = (-col, row)`
+  - `Up`: `(dx, dy) = (row, -col)`
+  - `Down`: `(dx, dy) = (-row, col)`
+- **移动与等待时间**：
+  - 检查点类型为 `WAIT_FOR_SECONDS` 时，敌人在上一个检查点原地等待 `time` 秒（其 `position` 占位为 `(0,0)`，不是坐标），时间轴必须计入。
+  - 敌人实际移速 = `moveSpeed × options.moveMultiplier`（通常为 `0.5`）；多段路径按 `passableMask == "ALL"` 地块 BFS 展开。
+- 可在 https://map.ark-nights.com/areas 辅助查看地图（设置中“坐标展示”选“MAA”）。
+
+# 工作区目录分层规范
+
+```text
+ArtificialNights/
+├── AGENTS.md                       # AI Agent 规则、首次配置检查与四步工作流
+├── README.md                       # 项目说明与首次使用引导
+├── LICENSE                         # MIT 开源协议
+├── .gitignore                      # 忽略 user/、homework/、temp/ 与 Python 缓存
+├── data/                           # [只读/不可变] 通用模板、知识库与四步工具链
+│   ├── config.example.json         # user/config.json 配置模板
+│   ├── homework.jsonc              # MAA 作业完整字段注释参考
+│   ├── homework_minimal.json       # MAA 作业标准 JSON 最小合法骨架
+│   ├── mechanics_and_maa.md        # 坐标系、战斗机制、MAA skill_usage 与压测知识库
+│   ├── core_operators_guide.md     # 核心高频干员固有机制与光环协同速查表
+│   └── scripts/
+│       ├── extract_data.py         # Step 1：环境自检、干员箱与关卡数据提取
+│       ├── analyze_stage.py        # Step 2：波次时间轴、咽喉与远程安全位分析
+│       ├── sim_core.py             # Step 3：离散时间战斗仿真与 SkillDaemon 压测引擎
+│       └── validate_homework.py    # Step 4：MAA 作业静态合规校验
+├── homework/                       # [本地生成 / 已 gitignore] 已验证通过的 MAA 作业成品
+├── user/                           # [本地个人 / 已 gitignore] 个人配置、MAA 干员箱导出与解析缓存
+└── temp/                           # [本地临时 / 已 gitignore] 单次关卡临时提取与仿真脚本
+```
+
+- **`data/`（可复用的不可变文件：通用模板、知识库与工具链，运行期只读、严禁写入个人数据或缓存）**：
+  - `data/config.example.json`：个人配置示例模板（复制为 `user/config.json` 后填入本地路径）
+  - `data/homework.jsonc`：MAA 作业完整字段参考模板
+  - `data/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
+  - `data/mechanics_and_maa.md`：数据解析、坐标系、敌人/战斗机制与 MAA 避坑压测通用知识库
+  - `data/core_operators_guide.md`：核心高频干员（含 2025/2026 新/异格干员）固有机制、光环协同与 `skill_usage` 通用速查表
+  - `data/scripts/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`）
+  - `data/scripts/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器
+  - `data/scripts/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（内置 20+ 核心干员精确模型）
+  - `data/scripts/validate_homework.py`：Step 4 通用 MAA 作业静态合规校验器（支持单文件或批量校验 `homework/`）
+  - 运行脚本建议加 `-B`（`python -B ...`），避免在 `data/scripts/` 生成 `__pycache__`。
+- **`user/`（个人可变数据：本地路径配置、账号干员箱与派生缓存）**：
+  - `user/config.json`：个人本地路径配置（`arknights_gamedata_dir`）
+  - `user/Arknights_OperBox_Export.json` / `user/Arknights_OperBox_Export.md`：个人 MAA 干员箱导出
+  - `user/owned_operators_full.json` / `user/owned_operators_summary.txt`：由个人干员箱与游戏数据解析生成的全量练度缓存（含 `source_meta` sha256 校验）
+- **`homework/`（本地生成的 MAA 作业成品，已 `.gitignore`）**：保存各关最终标准 JSON（如 `homework/<关卡>.json`）。
+- **`README.md`**：首次使用环境配置引导（游戏数据仓库 clone、MAA 干员箱导出、自检初始化命令）与日常使用速查。
+- **`temp/`（单次关卡临时工作区）**：单关提取出的 `level_*.json`、`enemies_*.json`、`stage_*_summary.txt` 及关卡专属仿真/调优脚本统一放在 `temp/`，通关归档后可随时清理。
+
+# 标准攻略与 MAA 作业生成工作流
+
+处理任何新关卡请求（如“怎么打 X-Y”或“给个 X-Y 的作业”）时，优先复用 `data/scripts/` 工具链，按以下 4 步闭环执行：
+
+### Step 1：提取关卡与全量干员真实数据
+1. 运行 `python -B data/scripts/extract_data.py --box --stage <关卡code或名称>`（自动读取 `user/config.json` 中的 `arknights_gamedata_dir`），一次性导出：
+   - 目标关卡（普通 + 突袭 `#f#`）完整 JSON、地图 ASCII（MAA 坐标）、地块类型、预置装置、所有敌人完整属性（含 `hpRecoveryPerSec`、`talentBlackboard`、`overwrittenData`、`damageType`、`rangeRadius`）、已翻转至 MAA 坐标的 `routes` 以及完整 `waves` 至 `temp/`。
+   - 若 `user/Arknights_OperBox_Export.json` 有更新，自动重建 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（无变更则自动跳过并复用缓存）。
+2. 若读取外部游戏数据目录需要跳过沙箱，只将**单次只读提取命令**在沙箱外运行；后续全部时间轴分析、战斗模拟、作业校验均读取 `user/`、`data/` 与 `temp/` 文件在沙箱内完成。
+3. **强制纪律**：配队前必须参考 `data/core_operators_guide.md` 并核对 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中的真实游戏数据，绝不凭内置记忆臆测。
+
+### Step 2：关卡波次、咽喉与仇恨分析
+1. 运行 `python -B data/scripts/analyze_stage.py temp/level_<xxx>.json temp/enemies_<xxx>.json`，统计总敌人数、分路构成、高流量咽喉以及各波敌人到达关键咽喉与蓝门的时刻。
+2. 结合 `data/mechanics_and_maa.md` 核查特殊敌人机制（自回血、狂暴宿主持续掉血、高甲低抗、高抗低甲、飞行单位、精英罚站、突袭词条 `runes` 等）。
+3. **远程敌人射程与仇恨核查**：查看分析器输出的远程敌人欧氏距离覆盖矩阵，通过**绝对安全位**、**后部署承伤位吸仇恨**与**奶量覆盖**，确保产费先锋与脆皮高台绝不暴毙。
+
+### Step 3：配队设计与离散时间战斗模拟
+1. 配队策略：
+   - 尽量选择练度较高的干员，优先构建**摆完挂机（`SkillDaemon`）**阵型，避免依赖极限卡轴或脆弱手操。
+   - 尽量让一套阵型**同时通关普通与突袭（`difficulty: 3`）**（兼顾突袭的部署上限变化或敌方强化）。
+   - 善用 `data/core_operators_guide.md` 中验证过的光环与机制协同（如德克萨斯初始费天赋、桃金娘/极境双投锋、白面鸮 +0.3/s 技力光环、艾雅法拉 +14% 术师攻击、予愿安洁莉娜 +13% 起飞攻击、丰川祥子范围内 +12 攻速、塞雷娅 S2 大范围自动群奶、斩业星熊 S1 永续反伤等）。
+2. 在 `temp/` 中直接导入 `data/scripts/sim_core.py`（仅按需补充本关突袭词条 `enemy_modifier` 或特殊机制回调），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测。
+3. **四档及延迟压测标准**：同时仿真 **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（并叠加 `action_lag`、`click_delay` 与等长路径平局分歧），全部达到 **100% 击杀、0 漏怪、0 阵亡** 且不依赖一次性复活/锁血兜底；若任何一档失败，调整站位、顺序或配队复测直到全过。
+
+### Step 4：生成与自动化校验 MAA 作业
+1. 参照 `data/homework_minimal.json` 生成 `homework/<关卡>.json`（标准 JSON，无注释）。
+2. 运行 `python -B data/scripts/validate_homework.py homework/<关卡>.json --level temp/level_<普通>.json [--cm-level temp/level_<突袭>.json]` 执行静态合规校验，并在 `temp/` 中直接解析 `homework/<关卡>.json` 经 `sim_core.run_stress_matrix` 复跑四档压测，确认 0 漏怪 0 阵亡。
+3. 向用户交付清晰攻略（关卡要点、MAA 坐标 ASCII 站位图、编队与技能表、部署顺序）及 `homework/<关卡>.json` 文件路径。
+
+# 注意事项
+
+- 对于**所有**干员，一定要在游戏数据中找到干员的详细信息与对应技能等信息，读取所有干员的信息之后再下定论。
+- 模型内置的知识是不可靠的、过时的，游戏数据中才是真实数据（尤其是 2025/2026 年实装的新干员与异格干员）。

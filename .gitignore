@@ -1,0 +1,25 @@
+# Personal configuration, MAA operator box exports, and derived caches
+user/
+
+# Generated MAA homework outputs
+homework/
+
+# Single-stage temporary extraction & simulation workspace
+temp/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
