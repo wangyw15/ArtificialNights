@@ -707,10 +707,22 @@ def run_sim(
                 _orig_mod(e, base_info, _cm)
             if e.get("ranged") and e.get("range_r", 0.0) > 0:
                 e["range_r"] = float(e["range_r"]) + float(ranged_pad)
+            elif e.get("key") == "enemy_1070_iced" and e.get("range_r", 0.0) > 0:
+                e["range_r"] = float(e["range_r"]) + float(ranged_pad)
+            if e.get("skill_range_r", 0.0) > 0:
+                e["skill_range_r"] = float(e["skill_range_r"]) + float(ranged_pad)
+            if e.get("_bomb_r", 0.0) > 0:
+                e["_bomb_r"] = float(e["_bomb_r"]) + float(ranged_pad)
         eff_mod = _padded_mod
     else:
         eff_mod = enemy_modifier
     spawns = ctx.build_spawns(cm=cm, cm_stat_mul=cm_stat_mul, prefer_right=prefer_right, enemy_modifier=eff_mod)
+    for _e in spawns:
+        if _e.get("key") == "enemy_1070_iced" and "_bomb_cd" not in _e:
+            _e["_native_bomb"] = True
+            _e["_bomb_cd"] = 5.0
+            _e["skill_range_r"] = float(_e.get("range_r", 2.5))
+            _e["ranged"] = False
     oper_cfg, actions = _normalize_plan(plan_or_maa)
 
     char_limit = char_limit_override if char_limit_override is not None else ctx.char_limit
@@ -1557,6 +1569,32 @@ def run_sim(
         for e in visible_enemies:
             if e["stun_t"] > 0 or e["freeze_t"] > 0 or e["levitate_t"] > 0:
                 continue
+            # Native enemy_1070_iced (虚幻) bomb skill: no regular auto-attack, 5s CD/initCD,
+            # targets last-deployed non-flying op in range, deals 100% ARTS AoE (8-neighbor) + 10s cold.
+            if e.get("_native_bomb"):
+                e["_bomb_cd"] = max(0.0, e.get("_bomb_cd", 5.0) - dt)
+                if e["_bomb_cd"] <= 1e-9:
+                    bomb_r = float(e.get("skill_range_r", e.get("range_r", 2.5)))
+                    cands = [
+                        o for o in alive_ops
+                        if o.alive and not o.is_flying() and math.hypot(e["x"] - o.x, e["y"] - o.y) <= bomb_r + 1e-6
+                    ]
+                    if cands:
+                        cands.sort(key=lambda x: x.deploy_order, reverse=True)
+                        tgt = cands[0]
+                        for sop in alive_ops:
+                            if sop.alive and math.hypot(sop.x - tgt.x, sop.y - tgt.y) <= 1.5 + 1e-6:
+                                att = e if (sop is tgt and e["invincible_t"] <= 0) else None
+                                sop.take_damage(e["atk"], "MAGIC", alive_ops, attacker=att, reflect_ranged=False)
+                                if sop.alive:
+                                    sop.apply_cold(10.0)
+                                else:
+                                    deaths.append((round(t, 1), sop.name, e["name"] + "(bomb)", (round(e["x"], 1), round(e["y"], 1))))
+                                    for be in sop.blocked:
+                                        be["blocked_by"] = None
+                                    sop.blocked = []
+                        e["_bomb_cd"] = 5.0
+                continue
             e_aspd = 70.0 if e["cold_t"] > 0 else 100.0
             e["atk_cd"] = max(0.0, e["atk_cd"] - dt)
             if e["atk_cd"] > 1e-9:
@@ -1590,7 +1628,14 @@ def run_sim(
                                 sop.blocked = []
                     else:
                         att = None if e["invincible_t"] > 0 else e
-                        eff_dmg_atk = dmg_atk * (1.5 if (e.get("key") == "enemy_1065_snwolf" and tgt_op.freeze_t > 0) else 1.0)
+                        _ek = e.get("key")
+                        _ice_mul = 1.0
+                        if tgt_op.freeze_t > 0:
+                            if _ek == "enemy_1069_icebrk":
+                                _ice_mul = 2.5
+                            elif _ek in ("enemy_1065_snwolf", "enemy_1064_snsbr"):
+                                _ice_mul = 1.5
+                        eff_dmg_atk = dmg_atk * _ice_mul
                         tgt_op.take_damage(eff_dmg_atk, e["dmg_type"], alive_ops, attacker=att, reflect_ranged=reflect_ranged)
                         if tgt_op.alive and e.get("key") == "enemy_1068_snmage":
                             e["_atk_cnt"] = e.get("_atk_cnt", 0) + 1

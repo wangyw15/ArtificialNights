@@ -23,6 +23,7 @@
   4. 结合 `excel/enemy_handbook_table.json` 读取 `damageType`（`PHYSIC` / `MAGIC` / `HEAL` / `NO_DAMAGE`）、`ability` 与 `abilityList`。
   5. 若关卡存在召唤/衍生物敌人（如剿灭），可正则扫描关卡 JSON 中的 `enemy_\d+_[a-zA-Z0-9_]+` 补全未出现在 `enemyDbRefs` 里的敌人。
   6. 检查关卡 `runes`（突袭词条）对敌方属性或天赋的覆盖（例如 6-5 突袭通过 rune 取消狂暴宿主的 `periodic_damage` 持续掉血）。
+  7. **核查“无普攻仅靠技能输出”的精英敌人**：部分带 `skills` 的远程/无人机敌人（如 `enemy_1070_iced`「虚幻」）解包里虽有 `baseAttackTime` 和 `applyWay: RANGED`，但实际**不进行常规普攻**、仅靠技能（如 5s 冷却的「轰炸」）输出，且可能有特殊索敌限制（仅非飞行单位）。仿真前须核对 PRTS 或技能描述，防止双倍叠伤。
 
 ### 3. 干员箱与练度缓存
 - 个人干员箱位于 `user/Arknights_OperBox_Export.json`，含 **UTF-8 BOM**，Python 必须使用 `encoding="utf-8-sig"` 读取。
@@ -37,7 +38,8 @@
 ### 1. MAA 坐标与地图网格
 - **MAA 坐标 `[x, y]`** = `(列, 行)`，0 起始，原点 `(0, 0)` 在**左上角**，`x` 向右递增，`y` 向下递增。
 - **`mapData.map[y][x]`**：直接对应 MAA `[x, y]`，**无需翻转**。
-- 可部署校验：`tiles[mapData.map[y][x]]["buildableType"]` 必须匹配干员 `position`（`MELEE` / `RANGED` / `ALL`）；`NONE`（如 `tile_floor`、`tile_forbidden`）不可部署。
+- **可部署校验**：`tiles[mapData.map[y][x]]["buildableType"]` 必须匹配干员 `position`（`MELEE` / `RANGED` / `ALL`）；`NONE`（如 `tile_floor`、`tile_forbidden`）不可部署。
+  - **围栏地块（`tile_fence`）实战用法**：`passableMask = FLY_ONLY` 但 `buildableType = MELEE`，不会被地面敌人接触或阻挡拥堵，非常适合放置**开局爆费执旗手（桃金娘/极境）**、**巡空特种（予愿安洁莉娜）**或**领主近卫（丰川祥子）**以节省高台位。
 
 ### 2. 敌人路线与预置装置坐标翻转（高频坑！）
 - 关卡 JSON 中 `routes[].startPosition`、`endPosition`、`checkpoints[].position` 以及 `predefines.*[].position` 的 `{"row": r, "col": c}` 使用 Unity 坐标系（`row = 0` 在最底行）。
@@ -107,6 +109,7 @@
 - **盲开 `SkillDaemon` 行为**：`skill_usage: 1` 的手动技能只要技力满了，**即使场上无怪或全员满血**也会在约 `0.2s ~ 2.6s` 点击延迟后直接释放。仿真必须模拟“盲开 + 随机/扫频点击延迟”，绝不能假设“等精英来了再开”。
 - **单次 `kills` 精准控轴 + `SkillUsage` 交回挂机**：面对带无敌时间/阶段机制的 Boss（如浮士德 120s 无敌后罚站），可将核心爆发干员（如蕾缪安 S2、予愿安洁莉娜 S2、艾雅法拉 S3）初始设为 `skill_usage: 0` 捏住技能，在 `actions` 末尾用 `{"type": "Skill", "name": "...", "kills": N}` 精准对齐窗口同步开启，紧接着用 `{"type": "SkillUsage", "name": "...", "skill_usage": 1}` 交回 `SkillDaemon` 自动循环，兼顾爆发稳定性与极简操作。
 - **操作执行延迟（`action_lag`）**：MAA 拖拽部署和识别撤退存在额外耗时，仿真须测试 `action_lag = 0.0s / 0.5s / 1.0s / 1.5s`（高容错甚至 `2.0s`），确保晚下 1.5 秒仍不崩盘。
+  - **抗延迟开局模板**：若高费核心怕 `action_lag` 漏首波快狗（如 6-15 霜牙），优先在 `t=0s` 下低费挡 2 先锋（如讯使）稳挡 → 身后下奶盾（塞雷娅）无缝换防 → `Retreat` 配两位数 `costs`（如 `costs: 10 / 25 / 40`）稳定控制撤退与爆费回合数，可显著提升全延迟压测通过率。
 
 ### 4. 四档及极限压测通关标准
 一个作业定稿前，必须**直接解析最终生成的 `homework/<关卡>.json`** 通过以下检验：
