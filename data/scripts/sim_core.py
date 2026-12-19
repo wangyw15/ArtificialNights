@@ -72,6 +72,12 @@ class StageContext:
         self.init_cost = float(opts.get("initialCost", 10))
         self.cost_inc_time = float(opts.get("costIncreaseTime", 1.0))
         self.max_life = int(opts.get("maxLifePoint", 3))
+        self.kill_to_add_cost = 0.0
+        for gb in (self.lv.get("globalBuffs") or []):
+            if gb.get("prefabKey") == "kill_to_add_cost":
+                for bb in (gb.get("blackboard") or []):
+                    if bb.get("key") == "cost" and bb.get("value") is not None:
+                        self.kill_to_add_cost += float(bb["value"])
         self.walkable = {
             (x, y)
             for y in range(self.rows)
@@ -1086,6 +1092,8 @@ def run_sim(
                             e["blocked_by"].blocked.remove(e)
                         e["blocked_by"] = None
                     kills += 1
+                    if ctx.kill_to_add_cost > 0:
+                        dp = min(99.0, dp + ctx.kill_to_add_cost)
                     _on_enemy_killed(e, alive_ops, t)
                     continue
 
@@ -1188,7 +1196,10 @@ def run_sim(
             tick_hook(hook_state)
             post_dead = sum(1 for e in spawns if e["dead"])
             if post_dead > pre_dead:
-                kills += (post_dead - pre_dead)
+                delta_kills = post_dead - pre_dead
+                kills += delta_kills
+                if ctx.kill_to_add_cost > 0:
+                    dp = min(99.0, dp + ctx.kill_to_add_cost * float(delta_kills))
 
         visible_enemies = [
             e for e in spawns
@@ -1656,6 +1667,8 @@ def run_sim(
                         e["blocked_by"].blocked.remove(e)
                     e["blocked_by"] = None
                 kills += 1
+                if ctx.kill_to_add_cost > 0:
+                    dp = min(99.0, dp + ctx.kill_to_add_cost)
                 _on_enemy_killed(e, alive_ops, t)
 
         # Enemy attacks
@@ -1750,6 +1763,8 @@ def run_sim(
                             e["blocked_by"].blocked.remove(e)
                         e["blocked_by"] = None
                     kills += 1
+                    if ctx.kill_to_add_cost > 0:
+                        dp = min(99.0, dp + ctx.kill_to_add_cost)
                     _on_enemy_killed(e, alive_ops, t)
 
         if kills + leaks == total_enemies:
