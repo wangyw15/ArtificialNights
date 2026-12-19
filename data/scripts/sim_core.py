@@ -326,6 +326,8 @@ class OperatorInstance:
         self.kalts2_hot_rate = 50.0
         self.sbell_revive_used = False
         self.sbell_self_freeze_t = 0.0
+        self.cold_t = 0.0
+        self.freeze_t = 0.0
         self.huang_revive_used = False
         self.huang_lock_t = 0.0
         self.hsgma_ego_triggered = False
@@ -393,8 +395,17 @@ class OperatorInstance:
                 return self.skill_range
         return self.base_range
 
+    def apply_cold(self, dur=10.0):
+        if self.freeze_t > 0:
+            self.freeze_t = max(self.freeze_t, dur)
+        elif self.cold_t > 0:
+            self.freeze_t = max(self.freeze_t, dur)
+            self.cold_t = 0.0
+        else:
+            self.cold_t = max(self.cold_t, dur)
+
     def current_block(self):
-        if not self.alive:
+        if not self.alive or self.freeze_t > 0:
             return 0
         if (self.name in ("桃金娘", "极境") or self.sub_prof == "bearer") and self.sk_active:
             return 0
@@ -503,6 +514,8 @@ class OperatorInstance:
                 res += 20.0
             if self.sk_active:
                 res += float(self.bb.get("magic_resistance", 0.0))
+        if self.freeze_t > 0:
+            res -= 15.0
         return res
 
     def eff_aspd(self, ops_alive):
@@ -520,7 +533,9 @@ class OperatorInstance:
             if o.name == "丰川祥子" and o.alive and self.pos in o.base_range:
                 aspd += 12.0
                 break
-        return aspd
+        if self.cold_t > 0:
+            aspd -= 30.0
+        return max(10.0, aspd)
 
     def eff_bat(self):
         bat = self.base_bat
@@ -721,6 +736,37 @@ def run_sim(
     total_enemies = len(spawns)
     hook_state = {"extra": {}}
 
+    # Predefined Originium Ice Crystals (trap_010_frosts, range x-1 Manhattan <= 2)
+    frost_cd_scale = 1.0
+    if cm:
+        for rn in (ctx.lv.get("runes") or []):
+            if rn.get("key") == "char_skill_cd_mul":
+                bb_map = {b.get("key"): (b.get("value"), b.get("valueStr")) for b in (rn.get("blackboard") or [])}
+                if bb_map.get("char", (None, None))[1] == "trap_010_frosts":
+                    frost_cd_scale = float(bb_map.get("scale", (1.0, None))[0] or 1.0)
+    frost_crystals = []
+    for tk in ((ctx.lv.get("predefines") or {}).get("tokenInsts") or []):
+        if (tk.get("inst") or {}).get("characterKey") == "trap_010_frosts" and not tk.get("hidden", False):
+            pos = tk["position"]
+            fx = int(pos["col"])
+            fy = (ctx.rows - 1) - int(pos["row"])
+            cd = 15.0 * frost_cd_scale
+            frost_crystals.append({"x": fx, "y": fy, "cd": cd, "next_t": cd})
+
+    def _on_enemy_killed(e_obj, cur_alive_ops, cur_t):
+        if e_obj.get("key") == "enemy_1067_snslime":
+            boom_dmg = e_obj["atk"] * 2.0
+            for aop in cur_alive_ops:
+                if aop.alive and math.hypot(aop.x - e_obj["x"], aop.y - e_obj["y"]) <= 1.6:
+                    aop.take_damage(boom_dmg, "PHYSIC", cur_alive_ops, attacker=None, reflect_ranged=False)
+                    if aop.alive:
+                        aop.apply_cold(10.0)
+                    else:
+                        deaths.append((round(cur_t, 1), aop.name, e_obj["name"] + "(boom)", (round(e_obj["x"], 1), round(e_obj["y"], 1))))
+                        for be in aop.blocked:
+                            be["blocked_by"] = None
+                        aop.blocked = []
+
     while t <= max_t:
         for e in spawns:
             if not e["alive"] and not e["dead"] and not e["leaked"] and t >= e["t_spawn"] - 1e-9:
@@ -827,6 +873,10 @@ def run_sim(
                 o.huang_lock_t = max(0.0, o.huang_lock_t - dt)
             if o.sbell_self_freeze_t > 0:
                 o.sbell_self_freeze_t = max(0.0, o.sbell_self_freeze_t - dt)
+            if o.cold_t > 0:
+                o.cold_t = max(0.0, o.cold_t - dt)
+            if o.freeze_t > 0:
+                o.freeze_t = max(0.0, o.freeze_t - dt)
             if o.barrier_t > 0:
                 o.barrier_t = max(0.0, o.barrier_t - dt)
             if o.sakiko_fever_t > 0:
@@ -977,6 +1027,7 @@ def run_sim(
                             e["blocked_by"].blocked.remove(e)
                         e["blocked_by"] = None
                     kills += 1
+                    _on_enemy_killed(e, alive_ops, t)
                     continue
 
             if e["blocked_by"] is not None:
@@ -1068,9 +1119,18 @@ def run_sim(
         ]
         alive_ops = [o for o in ops if o.alive]
 
+        # Originium Ice Crystal periodic cold pulse
+        if frost_crystals:
+            for fc in frost_crystals:
+                if t >= fc["next_t"] - 1e-9:
+                    fc["next_t"] += fc["cd"]
+                    for aop in alive_ops:
+                        if aop.alive and abs(aop.x - fc["x"]) + abs(aop.y - fc["y"]) <= 2:
+                            aop.apply_cold(10.0)
+
         # Operator attacks & heals
         for o in alive_ops:
-            if o.sbell_self_freeze_t > 0 or o.chant > 0:
+            if o.sbell_self_freeze_t > 0 or o.freeze_t > 0 or o.chant > 0:
                 continue
             if o.name in ("桃金娘", "极境") and o.sk_active:
                 continue
@@ -1489,6 +1549,7 @@ def run_sim(
                         e["blocked_by"].blocked.remove(e)
                     e["blocked_by"] = None
                 kills += 1
+                _on_enemy_killed(e, alive_ops, t)
 
         # Enemy attacks
         visible_enemies = [e for e in spawns if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"]]
@@ -1529,7 +1590,12 @@ def run_sim(
                                 sop.blocked = []
                     else:
                         att = None if e["invincible_t"] > 0 else e
-                        tgt_op.take_damage(dmg_atk, e["dmg_type"], alive_ops, attacker=att, reflect_ranged=reflect_ranged)
+                        eff_dmg_atk = dmg_atk * (1.5 if (e.get("key") == "enemy_1065_snwolf" and tgt_op.freeze_t > 0) else 1.0)
+                        tgt_op.take_damage(eff_dmg_atk, e["dmg_type"], alive_ops, attacker=att, reflect_ranged=reflect_ranged)
+                        if tgt_op.alive and e.get("key") == "enemy_1068_snmage":
+                            e["_atk_cnt"] = e.get("_atk_cnt", 0) + 1
+                            if e["_atk_cnt"] % 3 == 0:
+                                tgt_op.apply_cold(10.0)
                         if not tgt_op.alive:
                             deaths.append((round(t, 1), tgt_op.name, e["name"], (round(e["x"], 1), round(e["y"], 1))))
                             for be in tgt_op.blocked:
@@ -1544,6 +1610,7 @@ def run_sim(
                             e["blocked_by"].blocked.remove(e)
                         e["blocked_by"] = None
                     kills += 1
+                    _on_enemy_killed(e, alive_ops, t)
 
         if kills + leaks == total_enemies:
             break

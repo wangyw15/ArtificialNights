@@ -304,7 +304,7 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
 
         dep_map = {(x, y): bt for x, y, bt, _ in deployables}
         tile_threats = {pt: [] for pt in dep_map}
-        print("\n--- Predefined Directional Devices / Ballista Line-of-Fire ---")
+        print("\n--- Predefined Devices / Traps Coverage ---")
         for tk in dir_tokens:
             alias = tk.get("alias") or (tk.get("inst") or {}).get("characterKey", "token")
             ckey = (tk.get("inst") or {}).get("characterKey", "")
@@ -314,16 +314,27 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
             hidden = bool(tk.get("hidden", False))
             ph_info = alias_phase.get(alias)
             ph_tag = f"{ph_info[0]}#P{ph_info[1]}" if ph_info else ("HIDDEN_UNUSED" if hidden else "INIT_ACTIVE")
-            line_deps = []
-            cx, cy = bx + dx, by + dy
-            while 0 <= cx < cols and 0 <= cy < rows:
-                if (cx, cy) in dep_map:
-                    line_deps.append((cx, cy))
-                    if ph_tag != "HIDDEN_UNUSED":
-                        tile_threats[(cx, cy)].append((ph_info[1] if ph_info else -1, alias, dstr))
-                cx += dx
-                cy += dy
-            print(f"  {alias:<20} ({ckey}) @({bx:2d},{by:2d}) {dstr:<5} [{ph_tag:<16}] -> hits deployables: {line_deps}")
+            hit_deps = []
+            if ckey == "trap_010_frosts":
+                # Originium Ice Crystal: rangeId x-1 (Manhattan distance <= 2 diamond)
+                for cx in range(max(0, bx - 2), min(cols, bx + 3)):
+                    for cy in range(max(0, by - 2), min(rows, by + 3)):
+                        if abs(cx - bx) + abs(cy - by) <= 2 and (cx, cy) in dep_map:
+                            hit_deps.append((cx, cy))
+                            if ph_tag != "HIDDEN_UNUSED":
+                                tile_threats[(cx, cy)].append((ph_info[1] if ph_info else -1, alias, "DIAMOND(r<=2)"))
+                shape_tag = "x-1(r<=2)"
+            else:
+                cx, cy = bx + dx, by + dy
+                while 0 <= cx < cols and 0 <= cy < rows:
+                    if (cx, cy) in dep_map:
+                        hit_deps.append((cx, cy))
+                        if ph_tag != "HIDDEN_UNUSED":
+                            tile_threats[(cx, cy)].append((ph_info[1] if ph_info else -1, alias, dstr))
+                    cx += dx
+                    cy += dy
+                shape_tag = dstr
+            print(f"  {alias:<20} ({ckey}) @({bx:2d},{by:2d}) {shape_tag:<9} [{ph_tag:<16}] -> hits deployables: {hit_deps}")
 
         safe_all = sorted(pt for pt, th in tile_threats.items() if not th)
         print(f"  ALWAYS SAFE DEPLOYABLES ({len(safe_all)}): {safe_all}")
