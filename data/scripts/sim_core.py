@@ -78,6 +78,16 @@ class StageContext:
             for x in range(self.cols)
             if self.tiles[self.grid[y][x]].get("passableMask") == "ALL"
         }
+        self.healing_tiles = {}
+        for y in range(self.rows):
+            for x in range(self.cols):
+                tinfo = self.tiles[self.grid[y][x]]
+                if tinfo.get("tileKey") == "tile_healing":
+                    ratio = 0.03
+                    for bb in (tinfo.get("blackboard") or []):
+                        if bb.get("key") == "HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO":
+                            ratio = float(bb.get("value", 0.03))
+                    self.healing_tiles[(x, y)] = ratio
 
     def to_maa(self, pos):
         return (pos["col"], (self.rows - 1) - pos["row"])
@@ -1139,6 +1149,13 @@ def run_sim(
                     for aop in alive_ops:
                         if aop.alive and abs(aop.x - fc["x"]) + abs(aop.y - fc["y"]) <= 2:
                             aop.apply_cold(10.0)
+
+        # Healing Rune tiles (tile_healing): periodic % max HP recovery
+        if ctx.healing_tiles:
+            for aop in alive_ops:
+                ratio = ctx.healing_tiles.get((aop.x, aop.y))
+                if ratio and aop.alive and aop.hp > 0:
+                    aop.hp = min(aop.max_hp, aop.hp + aop.max_hp * ratio * dt)
 
         # Operator attacks & heals
         for o in alive_ops:
