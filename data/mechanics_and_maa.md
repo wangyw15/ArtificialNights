@@ -85,6 +85,7 @@
 - **停顿（Sluggish）**：移动速度 × 0.2（减速 80%）。
 - **浮空（Levitate）**：无法移动和攻击，**解除地面阻挡**；对**重量 >= 4** 的敌人持续时间**减半**（例如 12s -> 6s，压测时甚至可测 0s 抗浮空极限）。
 - **干员撤退返费**：返还基础/实际部署费用的 `floor(cost × 0.5)`，并立刻释放其阻挡的所有敌人。
+- **Boss 摧毁/永久禁用地块（如 6-16 霜星 `IceShield` 掀地板）**：`sim_core.py` 已内置自动识别敌人 `skills` 中的 `IceShield` / `IceShield[Reborn]` 并按保守最坏情况（优先掀掉周围切比雪夫距离 ≤ 2.5 内已部署干员并强制退场）压测；面对此类 Boss 应优先采用**高爆发速杀（如艾雅法拉 S3 火山 + 蕾缪安 S2）**在 Boss 进入核心阵地前将其击杀。
 
 ---
 
@@ -120,3 +121,9 @@
    - 若存在远程敌人，同时通过原始 `rangeRadius`（`ranged_pad=0.0`）与碰撞体保守补偿（`ranged_pad=0.35`）双口径压测；
    - 若存在等长岔路，双寻路偏好全过；
    - 关键机制保守降级压测（例如：艾雅法拉随机初技力按最低 `7` 算、迷迭香忽略随机晕眩按 `0%` 算、斩业星熊 S1 按不反伤远程算、凯尔希·思衡托 S2 测零溅射极限）。
+
+6. **绝境作战（H 关）与特殊地块规范**：
+   - **H 关无突袭关**（`hardStagedId=None`），MAA 作业 `difficulty` 填 `1`，`run_stress_matrix` 传 `cms=(False,)`。
+   - **活性源石 `tile_infection`**：`sim_core.py` 已内置自动解析地图中的 `tile_infection` 及其 `blackboard`（默认 `atk +50%`、`attack_speed +50`、`damage 180/s` 流血），地面敌人经过后自动附加强化与持续掉血，无需再手写 `tick_hook`。
+   - **源石冰晶 `trap_010_frosts`**：`sim_core.py` 已内置周期性 `x-1`（曼哈顿距离 ≤2）寒冷脉冲；配队布阵时优先选择 `analyze_stage.py` 标出的 `ALWAYS SAFE DEPLOYABLES` 安全位，避免主奶或主盾被持续冻结导致断奶/吃破冰者 3 倍伤害。
+   - **前置部署期不依赖 `skill_usage: 1` 手动输出救场**：MAA 在执行前置 `Deploy` 队列、尚未进入 `SkillDaemon` 前，可能不会及时点击非回费干员的手动技能（`skill_usage: 1`）。开局防漏怪必须依赖普攻或 `AUTO` 全自动技能（如艾雅法拉 S2、芬/讯使 S1、丰川祥子 S2、斩业星熊 S1/S2）；可在 `run_sim(..., strict_daemon_manual=True)` 下复测验证。

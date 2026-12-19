@@ -79,15 +79,24 @@ class StageContext:
             if self.tiles[self.grid[y][x]].get("passableMask") == "ALL"
         }
         self.healing_tiles = {}
+        self.infection_tiles = {}
         for y in range(self.rows):
             for x in range(self.cols):
                 tinfo = self.tiles[self.grid[y][x]]
-                if tinfo.get("tileKey") == "tile_healing":
+                tkey = tinfo.get("tileKey")
+                if tkey == "tile_healing":
                     ratio = 0.03
                     for bb in (tinfo.get("blackboard") or []):
                         if bb.get("key") == "HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO":
                             ratio = float(bb.get("value", 0.03))
                     self.healing_tiles[(x, y)] = ratio
+                elif tkey == "tile_infection":
+                    inf = {"atk": 0.5, "attack_speed": 50.0, "damage": 180.0, "duration": 300.0}
+                    for bb in (tinfo.get("blackboard") or []):
+                        k = bb.get("key")
+                        if k in inf and bb.get("value") is not None:
+                            inf[k] = float(bb["value"])
+                    self.infection_tiles[(x, y)] = inf
 
     def to_maa(self, pos):
         return (pos["col"], (self.rows - 1) - pos["row"])
@@ -267,6 +276,31 @@ class StageContext:
                             "splash_r": splash_r,
                             "multi_target": multi_target,
                             "atk_mul_next": 1.0,
+                            "ice_shield_cfg": next(
+                                (
+                                    {
+                                        "cd": float(sk.get("cooldown", 35.0) or 35.0),
+                                        "init_cd": float(sk.get("initCooldown", sk.get("cooldown", 35.0)) or 35.0),
+                                        "max_cnt": int(
+                                            next(
+                                                (bb.get("value", 2) for bb in (sk.get("blackboard") or []) if bb.get("key") == "max_cnt"),
+                                                2,
+                                            )
+                                        ),
+                                    }
+                                    for sk in (b.get("skills") or [])
+                                    if sk.get("prefabKey") in ("IceShield", "IceShield[Reborn]")
+                                ),
+                                None,
+                            ),
+                            "ice_shield_cd": next(
+                                (
+                                    float(sk.get("initCooldown", sk.get("cooldown", 35.0)) or 35.0)
+                                    for sk in (b.get("skills") or [])
+                                    if sk.get("prefabKey") in ("IceShield", "IceShield[Reborn]")
+                                ),
+                                0.0,
+                            ),
                         }
                         if enemy_modifier is not None:
                             enemy_modifier(e, b, cm)
@@ -699,6 +733,7 @@ def run_sim(
     prefer_right=True,
     stat_overrides=None,
     strict_kalts2_no_splash=False,
+    strict_daemon_manual=False,
     tick_hook=None,
     dt=0.1,
     max_t=360.0,
@@ -973,10 +1008,12 @@ def run_sim(
                             elif o.skill_type == "AUTO" and o.name not in ("塞雷娅", "艾雅法拉", "末药", "闪灵") and not (o.name not in SPECIALIZED_OPS and o.dur == 0):
                                 o.activate_skill()
                             elif o.skill_type == "MANUAL" and o.skill_usage == 1:
-                                o.blind_delay += dt
-                                if o.blind_delay >= click_delay - 1e-9:
-                                    o.blind_delay = 0.0
-                                    o.activate_skill()
+                                in_daemon = (act_idx >= len(actions))
+                                if (not strict_daemon_manual) or in_daemon or o.profession == "PIONEER":
+                                    o.blind_delay += dt
+                                    if o.blind_delay >= click_delay - 1e-9:
+                                        o.blind_delay = 0.0
+                                        o.activate_skill()
                         else:
                             o.blind_delay = 0.0
 
@@ -1121,7 +1158,22 @@ def run_sim(
                     life -= e["lp"]
                     leaked_list.append((round(t, 1), e["name"], e["end"], round(e["hp"], 1)))
 
+        # Active Originium (tile_infection): buff ground enemies passing over it
+        if ctx.infection_tiles:
+            for e in spawns:
+                if not e["alive"] or e["dead"] or e["leaked"] or e["hidden"]:
+                    continue
+                if e.get("motion") != "FLY" and not e.get("_tile_infected"):
+                    ex, ey = round(e["x"]), round(e["y"])
+                    inf = ctx.infection_tiles.get((ex, ey))
+                    if inf is not None and abs(e["x"] - ex) <= 0.5 and abs(e["y"] - ey) <= 0.5:
+                        e["_tile_infected"] = True
+                        e["atk"] = e["atk"] * (1.0 + inf["atk"])
+                        e["bat"] = e["bat"] / (1.0 + inf["attack_speed"] / 100.0)
+                        e["drain"] = e.get("drain", 0.0) + inf["damage"]
+
         if tick_hook is not None:
+            pre_dead = sum(1 for e in spawns if e["dead"])
             hook_state.update({
                 "t": t,
                 "dt": dt,
@@ -1134,6 +1186,9 @@ def run_sim(
                 "leaks": leaks,
             })
             tick_hook(hook_state)
+            post_dead = sum(1 for e in spawns if e["dead"])
+            if post_dead > pre_dead:
+                kills += (post_dead - pre_dead)
 
         visible_enemies = [
             e for e in spawns
@@ -1149,6 +1204,29 @@ def run_sim(
                     for aop in alive_ops:
                         if aop.alive and abs(aop.x - fc["x"]) + abs(aop.y - fc["y"]) <= 2:
                             aop.apply_cold(10.0)
+
+        # Dynamic tile-destruction skills (e.g. FrostNova IceShield):
+        # Conservative worst-case: prioritize destroying tiles occupied by deployed operators within Chebyshev <= 2.5
+        for e in visible_enemies:
+            cfg = e.get("ice_shield_cfg")
+            if not cfg:
+                continue
+            e["ice_shield_cd"] -= dt
+            if e["ice_shield_cd"] <= 1e-9:
+                e["ice_shield_cd"] = cfg["cd"]
+                victims = [
+                    aop for aop in alive_ops
+                    if aop.alive and max(abs(aop.x - e["x"]), abs(aop.y - e["y"])) <= 2.5
+                ]
+                for aop in victims[: cfg["max_cnt"]]:
+                    aop.hp = 0.0
+                    aop.alive = False
+                    for be in spawns:
+                        if be["blocked_by"] is aop:
+                            be["blocked_by"] = None
+                    deaths.append((round(t, 1), aop.name, f"{e['name']}(掀地板)", (round(e["x"], 1), round(e["y"], 1))))
+                if victims:
+                    alive_ops = [o for o in ops if o.alive]
 
         # Healing Rune tiles (tile_healing): periodic % max HP recovery
         if ctx.healing_tiles:
