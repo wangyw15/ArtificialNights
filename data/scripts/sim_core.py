@@ -261,6 +261,27 @@ class StageContext:
                             "ranged": b.get("applyWay") == "RANGED",
                             "range_r": float(b.get("rangeRadius") or 0.0),
                             "dmg_type": (b.get("damageType") or ["PHYSIC"])[0],
+                            "stop_cost_cfg": next(
+                                (
+                                    (
+                                        float(sk.get("initCooldown") or 5.0),
+                                        float(
+                                            next(
+                                                (
+                                                    bb.get("value", 30.0)
+                                                    for bb in (sk.get("blackboard") or [])
+                                                    if bb.get("key") == "projectile_life_time"
+                                                ),
+                                                30.0,
+                                            )
+                                        ),
+                                    )
+                                    for sk in (b.get("skills") or [])
+                                    if sk.get("prefabKey") == "StopCost"
+                                ),
+                                None,
+                            ),
+                            "stop_cost_used": False,
                             "alive": False,
                             "hidden": False,
                             "dead": False,
@@ -830,12 +851,21 @@ def run_sim(
                             be["blocked_by"] = None
                         aop.blocked = []
 
+    cost_lock_until = -1.0
     while t <= max_t:
         for e in spawns:
             if not e["alive"] and not e["dead"] and not e["leaked"] and t >= e["t_spawn"] - 1e-9:
+                if not e["count_in_total"] and e["dmg_type"] == "NO_DAMAGE":
+                    e["dead"] = True
+                    continue
                 e["alive"] = True
+            if e["alive"] and e.get("stop_cost_cfg") and not e.get("stop_cost_used"):
+                init_cd, lock_dur = e["stop_cost_cfg"]
+                if t - e["t_spawn"] >= init_cd - 1e-9:
+                    e["stop_cost_used"] = True
+                    cost_lock_until = max(cost_lock_until, t + lock_dur)
 
-        if ctx.cost_inc_time > 0:
+        if ctx.cost_inc_time > 0 and t >= cost_lock_until - 1e-9:
             dp = min(99.0, dp + dt / ctx.cost_inc_time)
 
         # Execute queued MAA actions sequentially

@@ -127,3 +127,7 @@
    - **活性源石 `tile_infection`**：`sim_core.py` 已内置自动解析地图中的 `tile_infection` 及其 `blackboard`（默认 `atk +50%`、`attack_speed +50`、`damage 180/s` 流血），地面敌人经过后自动附加强化与持续掉血，无需再手写 `tick_hook`。
    - **源石冰晶 `trap_010_frosts`**：`sim_core.py` 已内置周期性 `x-1`（曼哈顿距离 ≤2）寒冷脉冲；配队布阵时优先选择 `analyze_stage.py` 标出的 `ALWAYS SAFE DEPLOYABLES` 安全位，避免主奶或主盾被持续冻结导致断奶/吃破冰者 3 倍伤害。
    - **前置部署期不依赖 `skill_usage: 1` 手动输出救场**：MAA 在执行前置 `Deploy` 队列、尚未进入 `SkillDaemon` 前，可能不会及时点击非回费干员的手动技能（`skill_usage: 1`）。开局防漏怪必须依赖普攻或 `AUTO` 全自动技能（如艾雅法拉 S2、芬/讯使 S1、丰川祥子 S2、斩业星熊 S1/S2）；可在 `run_sim(..., strict_daemon_manual=True)` 下复测验证。
+   - **敌方自然回费封锁（`StopCost`）**：核查敌方 `skills` 中是否含 `StopCost`（如第 15 章「稳定态萨卡兹术师结晶」出场 5s 后封锁自然回费 30s）。遇到此类关卡时，开局**严禁**按常规 `1 DP/s` 估算高费干员落地时间，必须优先部署低费先锋/剑雨（如桃金娘 + 德克萨斯）过渡并拦截第一波快怪。
+   - **第 15 章 PRTS 环境机制（`env_v060_mainline15_prtsCtrl`）**：
+     - `notCountInTotal=True` 且 `damageType=['NO_DAMAGE']` 的单位（如 `侵入式调用` 鼠标指针、`弱化节点`）为机制载体，不计入击杀也不造成直接伤害。
+     - PRTS 部署在高台上的敌方单位在 `routes` 中常以 `motionMode=FLY` 且无 `checkpoints` 表示（用于允许出生在 `HIGHLAND`），实机表现为高台静止远程炮台，布阵时应避开其出生高台格。
