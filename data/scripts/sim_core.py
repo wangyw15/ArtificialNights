@@ -681,6 +681,9 @@ class OperatorInstance:
             return 0.0
         edef = self.eff_def(ops_alive)
         eres = self.eff_res()
+        if getattr(self, "weak_node_active", False):
+            edef *= 0.5
+            eres *= 0.5
         dmg = phys_dmg(raw_dmg, edef) if dmg_type == "PHYSIC" else (arts_dmg(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
         if self.name == "星熊" and self.elite >= 1 and dmg_type in ("PHYSIC", "MAGIC"):
             dmg *= 0.85
@@ -874,10 +877,16 @@ def run_sim(
 
     cost_lock_until = -1.0
     card_boom_locks = {}
+    weak_nodes = []  # (x, y, activate_t): PRTS 弱化节点 CD 加载完成后默认由 PRTS 激活，削弱周围 8 格我方双抗
     squad_names = [op["name"] for op in (plan_or_maa.get("opers", []) if isinstance(plan_or_maa, dict) else []) if op.get("name") in ops_db]
     while t <= max_t:
         for e in spawns:
             if not e["alive"] and not e["dead"] and not e["leaked"] and t >= e["t_spawn"] - 1e-9:
+                if e["key"] == "enemy_10082_mpweak":
+                    # 弱化节点出场后经技能 CD 延迟（保守按 15s 计）若未被我方激活，则确定由 PRTS 激活
+                    weak_nodes.append((round(e["x"]), round(e["y"]), e["t_spawn"] + 15.0))
+                    e["dead"] = True
+                    continue
                 if not e["count_in_total"] and e["dmg_type"] == "NO_DAMAGE":
                     e["dead"] = True
                     continue
@@ -899,6 +908,14 @@ def run_sim(
 
         if ctx.cost_inc_time > 0 and t >= cost_lock_until - 1e-9:
             dp = min(99.0, dp + dt / ctx.cost_inc_time)
+
+        # 更新 PRTS 已激活弱化节点对我方干员的双抗削弱状态（最坏情况压测）
+        for o in ops:
+            if o.alive:
+                o.weak_node_active = any(
+                    t >= act_t - 1e-9 and max(abs(o.x - wx), abs(o.y - wy)) <= 1
+                    for wx, wy, act_t in weak_nodes
+                )
 
         # Execute queued MAA actions sequentially
         if act_idx < len(actions):
