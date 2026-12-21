@@ -874,7 +874,7 @@ def run_sim(
 
     cost_lock_until = -1.0
     card_boom_locks = {}
-    squad_names = [op["name"] for op in maa_json.get("opers", []) if op.get("name") in ops_db]
+    squad_names = [op["name"] for op in (plan_or_maa.get("opers", []) if isinstance(plan_or_maa, dict) else []) if op.get("name") in ops_db]
     while t <= max_t:
         for e in spawns:
             if not e["alive"] and not e["dead"] and not e["leaked"] and t >= e["t_spawn"] - 1e-9:
