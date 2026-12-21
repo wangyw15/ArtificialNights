@@ -282,6 +282,27 @@ class StageContext:
                                 None,
                             ),
                             "stop_cost_used": False,
+                            "card_boom_cfg": next(
+                                (
+                                    (
+                                        float(sk.get("initCooldown") or 5.0),
+                                        float(
+                                            next(
+                                                (
+                                                    bb.get("value", 20.0)
+                                                    for bb in (sk.get("blackboard") or [])
+                                                    if bb.get("key") == "duration"
+                                                ),
+                                                20.0,
+                                            )
+                                        ),
+                                    )
+                                    for sk in (b.get("skills") or [])
+                                    if sk.get("prefabKey") == "CardBoom"
+                                ),
+                                None,
+                            ),
+                            "card_boom_used": False,
                             "alive": False,
                             "hidden": False,
                             "dead": False,
@@ -852,6 +873,8 @@ def run_sim(
                         aop.blocked = []
 
     cost_lock_until = -1.0
+    card_boom_locks = {}
+    squad_names = [op["name"] for op in maa_json.get("opers", []) if op.get("name") in ops_db]
     while t <= max_t:
         for e in spawns:
             if not e["alive"] and not e["dead"] and not e["leaked"] and t >= e["t_spawn"] - 1e-9:
@@ -864,6 +887,15 @@ def run_sim(
                 if t - e["t_spawn"] >= init_cd - 1e-9:
                     e["stop_cost_used"] = True
                     cost_lock_until = max(cost_lock_until, t + lock_dur)
+            if e["alive"] and e.get("card_boom_cfg") and not e.get("card_boom_used"):
+                init_cd, lock_dur = e["card_boom_cfg"]
+                if t - e["t_spawn"] >= init_cd - 1e-9:
+                    e["card_boom_used"] = True
+                    alive_names = {o.name for o in ops if o.alive}
+                    bench = [nm for nm in squad_names if nm not in alive_names]
+                    if bench:
+                        top_nm = max(bench, key=lambda nm: float(ops_db[nm]["stats"]["cost"]))
+                        card_boom_locks[top_nm] = max(card_boom_locks.get(top_nm, -1.0), t + lock_dur)
 
         if ctx.cost_inc_time > 0 and t >= cost_lock_until - 1e-9:
             dp = min(99.0, dp + dt / ctx.cost_inc_time)
@@ -882,6 +914,8 @@ def run_sim(
                 base_cost = float(ops_db[nm]["stats"]["cost"])
                 if ops_db[nm]["profession"] == "SNIPER" and any(o.name == "极境" and o.alive for o in ops):
                     base_cost -= 1.0
+                if t < card_boom_locks.get(nm, -1.0) - 1e-9:
+                    cond_ok = False
                 if dp < base_cost - 1e-9 or sum(1 for o in ops if o.alive) >= char_limit:
                     cond_ok = False
             elif atype == "Skill":
