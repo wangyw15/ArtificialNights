@@ -30,7 +30,7 @@
   ```
 - **其他来源**：任意自行解包、镜像下载，或使用 `git sparse-checkout` 仅检出 `excel/` 与 `levels/` 的目录均可。
 
-新建 `user/` 目录并将模板 [data/config.example.json](data/config.example.json) 复制为 `user/config.json`，把 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（Windows 路径在 JSON 中请使用 `\\` 或 `/`）：
+新建 `user/` 目录并将模板 [data/template/config.example.json](data/template/config.example.json) 复制为 `user/config.json`，把 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（Windows 路径在 JSON 中请使用 `\\` 或 `/`）：
 
 ```json
 {

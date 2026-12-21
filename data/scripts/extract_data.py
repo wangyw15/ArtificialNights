@@ -40,7 +40,7 @@ def format_gamedata_guide(config_path=DEFAULT_CONFIG):
         "     - https://github.com/Kengxxiao/ArknightsGameData        （路径：zh_CN/gamedata）\n"
         "     - https://github.com/ArknightsAssets/ArknightsGamedata  （路径：cn/gamedata）\n"
         "     - 或其他解包来源 / 仅检出 excel/ 与 levels/ 的自定义 gamedata 目录\n"
-        f"  2. 复制 data/config.example.json 为 {rel_cfg}，将 arknights_gamedata_dir 指向本地 gamedata 根目录，例如：\n"
+        f"  2. 复制 data/template/config.example.json 为 {rel_cfg}，将 arknights_gamedata_dir 指向本地 gamedata 根目录，例如：\n"
         '     {"arknights_gamedata_dir": "D:\\\\Project\\\\ArknightsGameData\\\\zh_CN\\\\gamedata"}\n'
         '     或 {"arknights_gamedata_dir": "D:\\\\Project\\\\ArknightsGamedata\\\\cn\\\\gamedata"}\n'
         "     （也可通过 --gamedata 或环境变量 ARKNIGHTS_GAMEDATA_DIR 覆盖）"

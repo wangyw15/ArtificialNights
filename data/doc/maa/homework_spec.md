@@ -3,7 +3,7 @@
 > 返回目录：[MAA 作业与运行期机制知识库](../README.md)
 
 ## 1. 文件格式与必填字段
-- 完整字段注释参考 [homework.jsonc](../../homework.jsonc)，标准 JSON 最小骨架参考 [homework_minimal.json](../../homework_minimal.json)。
+- 完整字段注释参考 [homework.jsonc](../../template/homework.jsonc)，标准 JSON 最小骨架参考 [homework_minimal.json](../../template/homework_minimal.json)。
 - 作业成品保存在 `homework/<关卡>.json`，必须为**标准 JSON（严禁注释或尾逗号）**，MAA 不支持 `jsonc`。
 - `minimum_required`：`"v6.7.0"`。
 - `difficulty`：`1` 仅普通、`2` 仅突袭、`3` 普通与突袭通用（主线优先做到 `3`；无突袭关的绝境作战 H 关填 `1`）。

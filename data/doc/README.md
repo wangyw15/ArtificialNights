@@ -28,4 +28,4 @@
 ---
 
 ## 关联模板
-- [homework.jsonc](../homework.jsonc) / [homework_minimal.json](../homework_minimal.json)：MAA 作业完整字段注释与标准 JSON 最小骨架
+- [homework.jsonc](../template/homework.jsonc) / [homework_minimal.json](../template/homework_minimal.json)：MAA 作业完整字段注释与标准 JSON 最小骨架

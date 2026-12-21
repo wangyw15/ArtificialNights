@@ -7,7 +7,7 @@
      - 提示用户准备包含 `excel/` 与 `levels/` 的国服 `gamedata` 目录（可使用任意数据来源，例如从以下任一开源仓库加 `--depth 1` clone 到本地，或仅检出 `excel/` 与 `levels/`）：
        - `https://github.com/Kengxxiao/ArknightsGameData`（目录：`zh_CN/gamedata`）
        - `https://github.com/ArknightsAssets/ArknightsGamedata`（目录：`cn/gamedata`）
-     - 提示用户复制 `data/config.example.json` 为 `user/config.json`，将 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（例如 `D:\\Project\\ArknightsGameData\\zh_CN\\gamedata`、`D:\\Project\\ArknightsGamedata\\cn\\gamedata` 或其他来源的 `gamedata` 路径）；也可以请用户直接告知本地路径由你代为写入，或在用户同意后协助执行 `git clone`。
+     - 提示用户复制 `data/template/config.example.json` 为 `user/config.json`，将 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（例如 `D:\\Project\\ArknightsGameData\\zh_CN\\gamedata`、`D:\\Project\\ArknightsGamedata\\cn\\gamedata` 或其他来源的 `gamedata` 路径）；也可以请用户直接告知本地路径由你代为写入，或在用户同意后协助执行 `git clone`。
   2. **导出个人干员箱（`user/Arknights_OperBox_Export.json`）**：
      - 提示用户打开 **MAA → 小工具 → 干员识别 → 导出到 JSON**，并将导出的 `Arknights_OperBox_Export.json` 保存到 `user/Arknights_OperBox_Export.json`。
   3. **完成初始化与校验**：
@@ -17,7 +17,7 @@
 
 # 明日方舟数据
 
-根目录（`gamedata`）：由 `user/config.json` 中的 `arknights_gamedata_dir` 配置（模板见 `data/config.example.json`），直接指向包含 `excel/` 与 `levels/` 的 `gamedata` 目录；可使用来自不同来源的国服解包数据（如 `Kengxxiao/ArknightsGameData` 的 `zh_CN/gamedata`、`ArknightsAssets/ArknightsGamedata` 的 `cn/gamedata` 或其他解包源）。
+根目录（`gamedata`）：由 `user/config.json` 中的 `arknights_gamedata_dir` 配置（模板见 `data/template/config.example.json`），直接指向包含 `excel/` 与 `levels/` 的 `gamedata` 目录；可使用来自不同来源的国服解包数据（如 `Kengxxiao/ArknightsGameData` 的 `zh_CN/gamedata`、`ArknightsAssets/ArknightsGamedata` 的 `cn/gamedata` 或其他解包源）。
 
 核心数据文件（均相对于 `arknights_gamedata_dir`）：
 - **关卡表**：`excel/stage_table.json`（用于将关卡 code 如 `6-1`/`6-2` 与 `stageId`、突袭关 `#f#` 及 `levelId` 关联）
@@ -51,7 +51,7 @@
 
 # MAA 作业示例与格式规范
 
-- 参考模板：`data/homework.jsonc`（完整字段说明）、`data/homework_minimal.json`（标准 JSON 最小骨架）；本地已生成的成品存放在 `homework/`（不纳入 Git 跟踪）。
+- 参考模板：`data/template/homework.jsonc`（完整字段说明）、`data/template/homework_minimal.json`（标准 JSON 最小骨架）；本地已生成的成品存放在 `homework/`（不纳入 Git 跟踪）。
 - 最终生成的文件必须保存为标准 `json` 格式至 `homework/<关卡>.json`，**严禁注释或尾逗号**，MAA 不支持 `jsonc`。
 - 字段规范：
   - `stage_name`：使用唯一关卡 code（如 `"6-1"`、`"6-2"`）。
@@ -94,9 +94,10 @@ ArtificialNights/
 ├── LICENSE                         # MIT 开源协议
 ├── .gitignore                      # 忽略 user/、homework/、temp/ 与 Python 缓存
 ├── data/                           # [只读/不可变] 通用模板、知识库与四步工具链
-│   ├── config.example.json         # user/config.json 配置模板
-│   ├── homework.jsonc              # MAA 作业完整字段注释参考
-│   ├── homework_minimal.json       # MAA 作业标准 JSON 最小合法骨架
+│   ├── template/                   # 通用配置与 MAA 作业模板
+│   │   ├── config.example.json     # user/config.json 配置模板
+│   │   ├── homework.jsonc          # MAA 作业完整字段注释参考
+│   │   └── homework_minimal.json   # MAA 作业标准 JSON 最小合法骨架
 │   ├── doc/                        # 按主题拆分的知识库（先读 README.md 目录，按需读取章节）
 │   │   ├── README.md               # 知识库总目录索引
 │   │   ├── arknights/              # 明日方舟本体机制章节
@@ -112,9 +113,9 @@ ArtificialNights/
 ```
 
 - **`data/`（可复用的不可变文件：通用模板、知识库与工具链，运行期只读、严禁写入个人数据或缓存）**：
-  - `data/config.example.json`：个人配置示例模板（复制为 `user/config.json` 后填入本地路径）
-  - `data/homework.jsonc`：MAA 作业完整字段参考模板
-  - `data/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
+  - `data/template/config.example.json`：个人配置示例模板（复制为 `user/config.json` 后填入本地路径）
+  - `data/template/homework.jsonc`：MAA 作业完整字段参考模板
+  - `data/template/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
   - `data/doc/README.md`：知识库总目录索引（按需定位下方章节文件）
   - `data/doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro.md`、`special_mechanics.md`、`core_operators.md`）
   - `data/doc/maa/`：MAA 作业与运行期机制章节（`coordinates_and_box.md`、`homework_spec.md`、`runtime_pitfalls.md`、`stress_testing.md`）
@@ -156,7 +157,7 @@ ArtificialNights/
 3. **四档及延迟压测标准**：同时仿真 **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（并叠加 `action_lag`、`click_delay` 与等长路径平局分歧），全部达到 **100% 击杀、0 漏怪、0 阵亡** 且不依赖一次性复活/锁血兜底；若任何一档失败，调整站位、顺序或配队复测直到全过。
 
 ### Step 4：生成与自动化校验 MAA 作业
-1. 参照 `data/homework_minimal.json` 生成 `homework/<关卡>.json`（标准 JSON，无注释）。
+1. 参照 `data/template/homework_minimal.json` 生成 `homework/<关卡>.json`（标准 JSON，无注释）。
 2. 运行 `python -B data/scripts/validate_homework.py homework/<关卡>.json --level temp/level_<普通>.json [--cm-level temp/level_<突袭>.json]` 执行静态合规校验，并在 `temp/` 中直接解析 `homework/<关卡>.json` 经 `sim_core.run_stress_matrix` 复跑四档压测，确认 0 漏怪 0 阵亡。
 3. 向用户交付清晰攻略（关卡要点、MAA 坐标 ASCII 站位图、编队与技能表、部署顺序）及 `homework/<关卡>.json` 文件路径。
 
