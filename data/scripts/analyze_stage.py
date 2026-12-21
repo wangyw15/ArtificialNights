@@ -63,7 +63,7 @@ def parse_route(route, rows, walkable, dirs=((1, 0), (-1, 0), (0, 1), (0, -1))):
 
     for cp in (route.get("checkpoints") or []):
         t = cp["type"]
-        if t in ("WAIT_FOR_SECONDS", "WAIT_CURRENT_FRAGMENT_TIME"):
+        if t in ("WAIT_FOR_SECONDS", "WAIT_CURRENT_FRAGMENT_TIME", "WAIT_CURRENT_WAVE_TIME"):
             segs.append(("WAIT_HIDDEN" if hidden else "WAIT", cur, cur, float(cp.get("time", 0.0))))
         elif t == "DISAPPEAR":
             hidden = True
@@ -163,7 +163,8 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                 for cell in visited_cells:
                     tile_traffic[cell] += cnt
 
-                if b.get("applyWay") == "RANGED" and (b.get("rangeRadius") or 0) > 0:
+                has_boom = any((sk.get("prefabKey") == "Boom") for sk in (b.get("skills") or []))
+                if (b.get("applyWay") == "RANGED" or has_boom) and (b.get("rangeRadius") or 0) > 0:
                     ranged_routes[(k, ridx)] = (b, segs, spd)
 
                 for c in range(cnt):

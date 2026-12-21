@@ -175,7 +175,7 @@ class StageContext:
 
         for cp in (route.get("checkpoints") or []):
             t = cp["type"]
-            if t in ("WAIT_FOR_SECONDS", "WAIT_CURRENT_FRAGMENT_TIME"):
+            if t in ("WAIT_FOR_SECONDS", "WAIT_CURRENT_FRAGMENT_TIME", "WAIT_CURRENT_WAVE_TIME"):
                 segs.append(("WAIT_HIDDEN" if hidden else "WAIT", cur, cur, float(cp.get("time", 0.0))))
             elif t == "DISAPPEAR":
                 hidden = True
