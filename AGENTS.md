@@ -97,8 +97,10 @@ ArtificialNights/
 │   ├── config.example.json         # user/config.json 配置模板
 │   ├── homework.jsonc              # MAA 作业完整字段注释参考
 │   ├── homework_minimal.json       # MAA 作业标准 JSON 最小合法骨架
-│   ├── mechanics_and_maa.md        # 坐标系、战斗机制、MAA skill_usage 与压测知识库
-│   ├── core_operators_guide.md     # 核心高频干员固有机制与光环协同速查表
+│   ├── doc/                        # 按主题拆分的知识库（先读 README.md 目录，按需读取章节）
+│   │   ├── README.md               # 知识库总目录索引
+│   │   ├── arknights/              # 明日方舟本体机制章节
+│   │   └── maa/                    # MAA 作业与运行期机制章节
 │   └── scripts/
 │       ├── extract_data.py         # Step 1：环境自检、干员箱与关卡数据提取
 │       ├── analyze_stage.py        # Step 2：波次时间轴、咽喉与远程安全位分析
@@ -113,8 +115,9 @@ ArtificialNights/
   - `data/config.example.json`：个人配置示例模板（复制为 `user/config.json` 后填入本地路径）
   - `data/homework.jsonc`：MAA 作业完整字段参考模板
   - `data/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
-  - `data/mechanics_and_maa.md`：数据解析、坐标系、敌人/战斗机制与 MAA 避坑压测通用知识库
-  - `data/core_operators_guide.md`：部分常见特殊机制干员的 `skill_usage` 避坑与预设协同参考表（仅作参考，不限制选人）
+  - `data/doc/README.md`：知识库总目录索引（按需定位下方章节文件）
+  - `data/doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro.md`、`special_mechanics.md`、`core_operators.md`）
+  - `data/doc/maa/`：MAA 作业与运行期机制章节（`coordinates_and_box.md`、`homework_spec.md`、`runtime_pitfalls.md`、`stress_testing.md`）
   - `data/scripts/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`）
   - `data/scripts/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器
   - `data/scripts/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（支持全图鉴干员按职业分支 + `blackboard` 自动解析，并保留 20+ 预设干员精细模型与 `tick_hook` 扩展）
@@ -137,18 +140,18 @@ ArtificialNights/
    - 目标关卡（普通 + 突袭 `#f#`）完整 JSON、地图 ASCII（MAA 坐标）、地块类型、预置装置、所有敌人完整属性（含 `hpRecoveryPerSec`、`talentBlackboard`、`overwrittenData`、`damageType`、`rangeRadius`）、已翻转至 MAA 坐标的 `routes` 以及完整 `waves` 至 `temp/`。
    - 若 `user/Arknights_OperBox_Export.json` 有更新，自动重建 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（无变更则自动跳过并复用缓存）。
 2. 若读取外部游戏数据目录需要跳过沙箱，只将**单次只读提取命令**在沙箱外运行；后续全部时间轴分析、战斗模拟、作业校验均读取 `user/`、`data/` 与 `temp/` 文件在沙箱内完成。
-3. **强制纪律**：配队前必须以 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中当前账号的真实高练度干员为第一依据，绝不凭内置记忆臆测，也不局限或偏向于 `data/core_operators_guide.md` 中的预设干员名单（该文档仅作特殊机制与预设协同参考）。
+3. **强制纪律**：配队前必须以 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中当前账号的真实高练度干员为第一依据，绝不凭内置记忆臆测，也不局限或偏向于 `data/doc/arknights/core_operators.md` 中的预设干员名单（该文档仅作特殊机制与预设协同参考）。
 
 ### Step 2：关卡波次、咽喉与仇恨分析
 1. 运行 `python -B data/scripts/analyze_stage.py temp/level_<xxx>.json temp/enemies_<xxx>.json`，统计总敌人数、分路构成、高流量咽喉以及各波敌人到达关键咽喉与蓝门的时刻。
-2. 结合 `data/mechanics_and_maa.md` 核查特殊敌人机制（自回血、狂暴宿主持续掉血、高甲低抗、高抗低甲、飞行单位、精英罚站、突袭词条 `runes` 等）。
+2. 按需查阅 `data/doc/arknights/` 核查特殊敌人机制（自回血、狂暴宿主持续掉血、高甲低抗、高抗低甲、飞行单位、精英罚站、突袭词条 `runes` 等）；编写与压测作业时按需查阅 `data/doc/maa/`。
 3. **远程敌人射程与仇恨核查**：查看分析器输出的远程敌人欧氏距离覆盖矩阵，通过**绝对安全位**、**后部署承伤位吸仇恨**与**奶量覆盖**，确保产费先锋与脆皮高台绝不暴毙。
 
 ### Step 3：配队设计与离散时间战斗模拟
 1. 配队策略：
    - **以当前账号干员箱实际高练度干员为优先**，结合关卡敌人抗性/护甲/空中/机制需求自由选人，优先构建**摆完挂机（`SkillDaemon`）**阵型，避免依赖极限卡轴或脆弱手操。
    - 尽量让一套阵型**同时通关普通与突袭（`difficulty: 3`）**（兼顾突袭的部署上限变化或敌方强化）。
-   - `data/core_operators_guide.md` 中保留的预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
+   - `data/doc/arknights/core_operators.md` 中保留的预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
 2. 在 `temp/` 中直接导入 `data/scripts/sim_core.py`（仅按需补充本关突袭词条 `enemy_modifier` 或特殊机制回调），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测。
 3. **四档及延迟压测标准**：同时仿真 **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（并叠加 `action_lag`、`click_delay` 与等长路径平局分歧），全部达到 **100% 击杀、0 漏怪、0 阵亡** 且不依赖一次性复活/锁血兜底；若任何一档失败，调整站位、顺序或配队复测直到全过。
 
