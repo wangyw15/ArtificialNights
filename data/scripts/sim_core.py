@@ -878,6 +878,7 @@ def run_sim(
     cost_lock_until = -1.0
     card_boom_locks = {}
     weak_nodes = []  # (x, y, activate_t): PRTS 弱化节点 CD 加载完成后默认由 PRTS 激活，削弱周围 8 格我方双抗
+    sealed_tiles = set()  # 被「寒灾回响 / 风雪中的影子」击倒后封锁的不可部署地块
     squad_names = [op["name"] for op in (plan_or_maa.get("opers", []) if isinstance(plan_or_maa, dict) else []) if op.get("name") in ops_db]
     while t <= max_t:
         for e in spawns:
@@ -909,6 +910,12 @@ def run_sim(
         if ctx.cost_inc_time > 0 and t >= cost_lock_until - 1e-9:
             dp = min(99.0, dp + dt / ctx.cost_inc_time)
 
+        # 更新「寒灾回响 / 风雪中的影子」死亡封锁脚下地块
+        for e in spawns:
+            if e["dead"] and not e.get("sealed_done") and e["key"] in ("enemy_10076_mpgrou", "enemy_10076_mpgrou_2"):
+                e["sealed_done"] = True
+                sealed_tiles.add((round(e["x"]), round(e["y"])))
+
         # 更新 PRTS 已激活弱化节点对我方干员的双抗削弱状态（最坏情况压测）
         for o in ops:
             if o.alive:
@@ -932,6 +939,8 @@ def run_sim(
                 if ops_db[nm]["profession"] == "SNIPER" and any(o.name == "极境" and o.alive for o in ops):
                     base_cost -= 1.0
                 if t < card_boom_locks.get(nm, -1.0) - 1e-9:
+                    cond_ok = False
+                if tuple(a["location"]) in sealed_tiles:
                     cond_ok = False
                 if dp < base_cost - 1e-9 or sum(1 for o in ops if o.alive) >= char_limit:
                     cond_ok = False
