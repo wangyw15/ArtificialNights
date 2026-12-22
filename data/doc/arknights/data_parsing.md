@@ -21,6 +21,7 @@
   5. 若关卡存在召唤/衍生物敌人（如剿灭），可正则扫描关卡 JSON 中的 `enemy_\d+_[a-zA-Z0-9_]+` 补全未出现在 `enemyDbRefs` 里的敌人。
   6. 检查关卡 `runes`（突袭词条）对敌方属性或天赋的覆盖（例如 6-5 突袭通过 rune 取消狂暴宿主的 `periodic_damage` 持续掉血）。
   7. **核查“无普攻仅靠技能输出”的精英敌人**：部分带 `skills` 的远程/无人机敌人（如 `enemy_1070_iced`「虚幻」）解包里虽有 `baseAttackTime` 和 `applyWay: RANGED`，但实际**不进行常规普攻**、仅靠技能（如 5s 冷却的「轰炸」）输出，且可能有特殊索敌限制（仅非飞行单位）。仿真前须核对 PRTS 或技能描述，防止双倍叠伤。
+  8. **多波次调度（`maxTimeWaitingForNextWave` 与 `dontBlockWave`）**：当关卡 `waves` 包含多个波次（如 MT-9 的 3 个波次）时，下一波次并非在 `t=0` 立刻开始，而是等待当前波次所有 `dontBlockWave=false` 的敌人被击倒/进蓝门（再经 `postDelay`），**或**等待时间达到 `maxTimeWaitingForNextWave`（`>= 0` 时生效，`-1` 表示无限等待至清场）后才启动；切勿把多波次敌人的 `preDelay` 简单拼在同一时刻。
 
 ## 3. 干员属性插值
 - `excel/character_table.json` 中，干员各精英阶段属性由 `phases[elite].attributesKeyFrames` 按等级线性插值至 `level`，再累加 `potentialRanks[0 : pot - 1]` 中的 `attributeModifiers`（`MAX_HP`、`ATK`、`DEF`、`MAGIC_RESISTANCE`、`COST`、`ATTACK_SPEED`、`RESPAWN_TIME`）。

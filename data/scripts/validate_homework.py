@@ -80,8 +80,8 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
         sk = sk_list[0]
         if not sk.get("unlocked"):
             errors.append(f"Oper {nm} S{sk_i} is LOCKED at E{odata['elite']}")
-        if sk.get("skillType") == "AUTO" and su != 0:
-            errors.append(f"Oper {nm} S{sk_i} is AUTO but skill_usage={su} (MUST be 0)")
+        if sk.get("skillType") in ("AUTO", "PASSIVE") and su != 0:
+            errors.append(f"Oper {nm} S{sk_i} is {sk.get('skillType')} but skill_usage={su} (MUST be 0)")
         if nm == "丰川祥子" and sk_i == 2 and su != 0:
             warnings.append(f"丰川祥子 S2 skill_usage={su}; if keeping default Piano mode, use 0")
 
@@ -124,6 +124,22 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                         for rm in re.finditer(r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", bb["valueStr"]):
                             r_u, c_u = int(rm.group(1)), int(rm.group(2))
                             forbidden_tiles.add((c_u, (rows - 1) - r_u))
+
+    # Parse sleep tiles and predefined sleeping Caretakers (act42side)
+    sleeping_caretakers = set()
+    if lv and rows is not None:
+        sleep_tiles = {
+            (x, y)
+            for y in range(rows)
+            for x in range(cols)
+            if tiles[grid[y][x]].get("tileKey") in ("tile_sleep_road", "tile_sleep_wall")
+        }
+        for tk in ((lv.get("predefines") or {}).get("tokenInsts") or []):
+            if (tk.get("inst") or {}).get("characterKey") == "trap_237_hlnpcb" and not tk.get("hidden", False):
+                p = tk["position"]
+                pt = (int(p["col"]), (rows - 1) - int(p["row"]))
+                if pt in sleep_tiles:
+                    sleeping_caretakers.add(pt)
 
     actions = hw.get("actions") or []
     if not actions:
@@ -175,6 +191,20 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             max_on_field = max(max_on_field, len(on_field))
             if strict_limit is not None and len(on_field) > strict_limit:
                 errors.append(f"Action {idx}: on-field count {len(on_field)} exceeds limit {strict_limit} ({char_limits})")
+        elif t in ("Skill", "技能"):
+            loc = act.get("location")
+            if loc is not None:
+                if not isinstance(loc, list) or len(loc) != 2:
+                    errors.append(f"Action {idx}: invalid Skill location {loc!r}")
+                else:
+                    sx, sy = loc
+                    if lv and not (0 <= sx < cols and 0 <= sy < rows):
+                        errors.append(f"Action {idx}: Skill location ({sx},{sy}) out of bounds for {cols}x{rows}")
+                    if (sx, sy) in sleeping_caretakers:
+                        warnings.append(
+                            f"Action {idx}: Skill at ({sx},{sy}) targets a sleeping trap_237_hlnpcb "
+                            "(never wakes naturally; ensure awake allies hit/heal it 40 times before this action or MAA will stall)"
+                        )
         elif t in ("Retreat", "撤退"):
             nm = act.get("name")
             if nm:
