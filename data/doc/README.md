@@ -4,7 +4,7 @@
 
 | 子目录 | 主题 | 说明 |
 | :--- | :--- | :--- |
-| [arknights/README.md](./arknights/README.md) | 明日方舟本体机制 | 游戏数据解析、地图寻路、核心战斗与仇恨、按章节/活动拆分的特殊机制、常见特殊机制干员参考 |
+| [arknights/README.md](./arknights/README.md) | 明日方舟本体机制 | 游戏数据解析、地图寻路、核心战斗与仇恨、按章节/活动拆分的特殊机制、八大职业分支与干员独立档案 |
 | [maa/README.md](./maa/README.md) | MAA 作业与运行期机制 | MAA 坐标与干员箱规范、作业格式与 `skill_usage` 铁律、运行期已知坑点、四档压测标准 |
 
 ---

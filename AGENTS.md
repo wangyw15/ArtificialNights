@@ -117,7 +117,7 @@ ArtificialNights/
   - `data/template/homework.jsonc`：MAA 作业完整字段参考模板
   - `data/template/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
   - `data/doc/README.md`：知识库总目录索引（按需定位下方章节文件）
-  - `data/doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro/README.md`、`special_mechanics/README.md`、`core_operators/README.md` 及各自子文件）
+  - `data/doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro/README.md`、`special_mechanics/README.md`、`professions/README.md`、`operators/README.md` 及各自子文件）
   - `data/doc/maa/`：MAA 作业与运行期机制章节（`coordinates_and_box.md`、`homework_spec.md`、`runtime_pitfalls.md`、`stress_testing.md`）
   - `data/scripts/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`）
   - `data/scripts/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器
@@ -141,7 +141,7 @@ ArtificialNights/
    - 目标关卡（普通 + 突袭 `#f#`）完整 JSON、地图 ASCII（MAA 坐标）、地块类型、预置装置、所有敌人完整属性（含 `hpRecoveryPerSec`、`talentBlackboard`、`overwrittenData`、`damageType`、`rangeRadius`）、已翻转至 MAA 坐标的 `routes` 以及完整 `waves` 至 `temp/`。
    - 若 `user/Arknights_OperBox_Export.json` 有更新，自动重建 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（无变更则自动跳过并复用缓存）。
 2. 若读取外部游戏数据目录需要跳过沙箱，只将**单次只读提取命令**在沙箱外运行；后续全部时间轴分析、战斗模拟、作业校验均读取 `user/`、`data/` 与 `temp/` 文件在沙箱内完成。
-3. **强制纪律**：配队前必须以 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中当前账号的真实高练度干员为第一依据，绝不凭内置记忆臆测，也不局限或偏向于 `data/doc/arknights/core_operators/README.md` 中的预设干员名单（该文档仅作特殊机制与预设协同参考）。
+3. **强制纪律**：配队前必须以 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中当前账号的真实高练度干员为第一依据，绝不凭内置记忆臆测，也不局限或偏向于 `data/doc/arknights/operators/README.md` 中的预设干员名单（该文档仅作特殊机制与预设协同参考）。
 
 ### Step 2：关卡波次、咽喉与仇恨分析
 1. 运行 `python -B data/scripts/analyze_stage.py temp/level_<xxx>.json temp/enemies_<xxx>.json`，统计总敌人数、分路构成、高流量咽喉以及各波敌人到达关键咽喉与蓝门的时刻。
@@ -152,7 +152,7 @@ ArtificialNights/
 1. 配队策略：
    - **以当前账号干员箱实际高练度干员为优先**，结合关卡敌人抗性/护甲/空中/机制需求自由选人，优先构建**摆完挂机（`SkillDaemon`）**阵型，避免依赖极限卡轴或脆弱手操。
    - 尽量让一套阵型**同时通关普通与突袭（`difficulty: 3`）**（兼顾突袭的部署上限变化或敌方强化）。
-   - `data/doc/arknights/core_operators/README.md` 中保留的预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
+   - `data/doc/arknights/operators/README.md`（及 `professions/README.md`）中保留的职业特性、预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
 2. 在 `temp/` 中直接导入 `data/scripts/sim_core.py`（仅按需补充本关突袭词条 `enemy_modifier` 或特殊机制回调），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测。
 3. **四档及延迟压测标准**：同时仿真 **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（并叠加 `action_lag`、`click_delay` 与等长路径平局分歧），全部达到 **100% 击杀、0 漏怪、0 阵亡** 且不依赖一次性复活/锁血兜底；若任何一档失败，调整站位、顺序或配队复测直到全过。
 
