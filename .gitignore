@@ -14,6 +14,7 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+.ruff_cache/
 
 # OS & editor files
 .DS_Store

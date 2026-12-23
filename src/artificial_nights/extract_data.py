@@ -20,14 +20,14 @@ import sys
 
 try:
     from artificial_nights.stage_resolver import (
-        StageNotFoundError,
         VALID_STAGE_SOURCES,
+        StageNotFoundError,
         resolve_stages,
     )
 except ImportError:
     from stage_resolver import (
-        StageNotFoundError,
         VALID_STAGE_SOURCES,
+        StageNotFoundError,
         resolve_stages,
     )
 
@@ -94,17 +94,26 @@ def resolve_gamedata_dir(cli_gamedata=None, config_path=DEFAULT_CONFIG):
             with open(config_path, encoding="utf-8-sig") as f:
                 cfg = json.load(f)
         except Exception as ex:
-            sys.exit(f"[config] 无法解析 {config_path}: {ex}\n\n{format_gamedata_guide(config_path)}")
+            sys.exit(
+                f"[config] 无法解析 {config_path}: {ex}\n\n{format_gamedata_guide(config_path)}"
+            )
         raw = cfg.get("arknights_gamedata_dir")
         if raw and not is_placeholder_path(raw):
             return normalize_gamedata_dir(raw)
     env_dir = os.environ.get("ARKNIGHTS_GAMEDATA_DIR")
     if env_dir and not is_placeholder_path(env_dir):
         return normalize_gamedata_dir(env_dir)
-    sys.exit(f"[config] 未配置有效的 arknights_gamedata_dir（检查 {config_path}）。\n\n{format_gamedata_guide(config_path)}")
+    sys.exit(
+        f"[config] 未配置有效的 arknights_gamedata_dir（检查 {config_path}）。\n\n{format_gamedata_guide(config_path)}"
+    )
 
 
-def check_environment(config_path=DEFAULT_CONFIG, box_path=DEFAULT_BOX, cli_gamedata=None, verify_gamedata=False):
+def check_environment(
+    config_path=DEFAULT_CONFIG,
+    box_path=DEFAULT_BOX,
+    cli_gamedata=None,
+    verify_gamedata=False,
+):
     """检查首次使用所需的个人配置、干员箱与解析缓存，输出引导信息并返回退出码（0=就绪, 1=缺少配置/干员箱, 2=仅需重建缓存）。"""
     print("=== ArtificialNights 环境自检 ===")
     setup_missing = []
@@ -123,15 +132,26 @@ def check_environment(config_path=DEFAULT_CONFIG, box_path=DEFAULT_BOX, cli_game
             if val and not is_placeholder_path(val):
                 raw_gd, gd_source = val, os.path.relpath(config_path, WORKSPACE)
             else:
-                print(f"[MISSING] {os.path.relpath(config_path, WORKSPACE)} 中的 arknights_gamedata_dir 未填写或仍为占位符")
+                print(
+                    f"[MISSING] {os.path.relpath(config_path, WORKSPACE)} 中的 arknights_gamedata_dir 未填写或仍为占位符"
+                )
                 setup_missing.append("gamedata")
         except Exception as ex:
-            print(f"[ERROR] {os.path.relpath(config_path, WORKSPACE)} JSON 格式错误: {ex}")
+            print(
+                f"[ERROR] {os.path.relpath(config_path, WORKSPACE)} JSON 格式错误: {ex}"
+            )
             setup_missing.append("gamedata")
-    elif os.environ.get("ARKNIGHTS_GAMEDATA_DIR") and not is_placeholder_path(os.environ.get("ARKNIGHTS_GAMEDATA_DIR")):
-        raw_gd, gd_source = os.environ["ARKNIGHTS_GAMEDATA_DIR"], "env:ARKNIGHTS_GAMEDATA_DIR"
+    elif os.environ.get("ARKNIGHTS_GAMEDATA_DIR") and not is_placeholder_path(
+        os.environ.get("ARKNIGHTS_GAMEDATA_DIR")
+    ):
+        raw_gd, gd_source = (
+            os.environ["ARKNIGHTS_GAMEDATA_DIR"],
+            "env:ARKNIGHTS_GAMEDATA_DIR",
+        )
     else:
-        print(f"[MISSING] 未找到个人配置文件: {os.path.relpath(config_path, WORKSPACE)}")
+        print(
+            f"[MISSING] 未找到个人配置文件: {os.path.relpath(config_path, WORKSPACE)}"
+        )
         setup_missing.append("gamedata")
 
     if raw_gd:
@@ -145,14 +165,20 @@ def check_environment(config_path=DEFAULT_CONFIG, box_path=DEFAULT_BOX, cli_game
 
         if gd_readable:
             if os.path.normpath(raw_gd) != resolved_gd:
-                print(f"[OK] 游戏数据配置 ({gd_source}): {raw_gd} -> {resolved_gd}（核心表可读）")
+                print(
+                    f"[OK] 游戏数据配置 ({gd_source}): {raw_gd} -> {resolved_gd}（核心表可读）"
+                )
             else:
                 print(f"[OK] 游戏数据配置 ({gd_source}): {resolved_gd}（核心表可读）")
         elif verify_gamedata:
-            print(f"[MISSING] gamedata 目录不可用或缺少 excel/stage_table.json: {resolved_gd}")
+            print(
+                f"[MISSING] gamedata 目录不可用或缺少 excel/stage_table.json: {resolved_gd}"
+            )
             setup_missing.append("gamedata")
         else:
-            print(f"[OK] 游戏数据配置 ({gd_source}): {resolved_gd}（注：未校验外部磁盘，可加 --verify-gamedata 核验）")
+            print(
+                f"[OK] 游戏数据配置 ({gd_source}): {resolved_gd}（注：未校验外部磁盘，可加 --verify-gamedata 核验）"
+            )
 
     # 2. Check operator box export
     box_ok = False
@@ -167,7 +193,9 @@ def check_environment(config_path=DEFAULT_CONFIG, box_path=DEFAULT_BOX, cli_game
             if not isinstance(box_data, list):
                 raise ValueError("根节点应为 JSON 数组")
             owned_cnt = sum(1 for o in box_data if isinstance(o, dict) and o.get("own"))
-            print(f"[OK] 个人干员箱已就绪: {rel_box}（共 {len(box_data)} 条，已拥有 {owned_cnt} 名干员）")
+            print(
+                f"[OK] 个人干员箱已就绪: {rel_box}（共 {len(box_data)} 条，已拥有 {owned_cnt} 名干员）"
+            )
             box_ok = True
         except Exception as ex:
             print(f"[ERROR] 无法解析 {rel_box}: {ex}")
@@ -180,7 +208,11 @@ def check_environment(config_path=DEFAULT_CONFIG, box_path=DEFAULT_BOX, cli_game
         if is_box_cache_fresh(box_path):
             print(f"[OK] 干员解析缓存已同步: {rel_cache}")
         else:
-            state = "已过期（与当前干员箱不一致）" if os.path.exists(cache_path) else "尚未生成"
+            state = (
+                "已过期（与当前干员箱不一致）"
+                if os.path.exists(cache_path)
+                else "尚未生成"
+            )
             print(f"[SYNC] 干员解析缓存{state}: {rel_cache}")
             need_sync = True
     else:
@@ -193,7 +225,9 @@ def check_environment(config_path=DEFAULT_CONFIG, box_path=DEFAULT_BOX, cli_game
         if "box" in setup_missing:
             print(format_box_guide(box_path))
         print("\n配置完成后请运行：")
-        print("  uv run python -B src/artificial_nights/extract_data.py --check-env --verify-gamedata")
+        print(
+            "  uv run python -B src/artificial_nights/extract_data.py --check-env --verify-gamedata"
+        )
         print("  uv run python -B src/artificial_nights/extract_data.py --box")
         return 1
 
@@ -216,7 +250,7 @@ def format_desc(desc, blackboard):
     if not desc:
         return ""
     bb = {}
-    for item in (blackboard or []):
+    for item in blackboard or []:
         k = item.get("key")
         if k is not None:
             bb[k.lower()] = item.get("value", item.get("valueStr", ""))
@@ -239,10 +273,16 @@ def format_desc(desc, blackboard):
                 val = -val
             if "%" in fmt:
                 pct = val * 100
-                return f"{int(round(pct))}%" if abs(pct - round(pct)) < 1e-6 else f"{pct:.1f}%"
+                return (
+                    f"{int(round(pct))}%"
+                    if abs(pct - round(pct)) < 1e-6
+                    else f"{pct:.1f}%"
+                )
             if ".0" in fmt or "0.0" in fmt:
                 return f"{val:.1f}"
-            return str(int(round(val))) if abs(val - round(val)) < 1e-6 else f"{val:.2f}"
+            return (
+                str(int(round(val))) if abs(val - round(val)) < 1e-6 else f"{val:.2f}"
+            )
         return str(val)
 
     return strip_tags(re.sub(r"\{([^}]+)\}", repl, desc))
@@ -282,10 +322,23 @@ def interpolate_stats(phase_data, level):
             break
     ratio = (level - lo["level"]) / (hi["level"] - lo["level"])
     out = {}
-    int_keys = {"maxHp", "atk", "def", "cost", "blockCnt", "maxDeckStackCnt", "maxDeployCount", "tauntLevel"}
+    int_keys = {
+        "maxHp",
+        "atk",
+        "def",
+        "cost",
+        "blockCnt",
+        "maxDeckStackCnt",
+        "maxDeployCount",
+        "tauntLevel",
+    }
     for k, v0 in lo["data"].items():
         v1 = hi["data"].get(k, v0)
-        if isinstance(v0, (int, float)) and isinstance(v1, (int, float)) and not isinstance(v0, bool):
+        if (
+            isinstance(v0, (int, float))
+            and isinstance(v1, (int, float))
+            and not isinstance(v0, bool)
+        ):
             val = v0 + (v1 - v0) * ratio
             out[k] = round(val) if k in int_keys else round(val, 3)
         else:
@@ -319,17 +372,24 @@ def is_box_cache_fresh(box_path):
 def apply_potentials(stats, cdata, pot):
     pot_descs = []
     amap = {
-        "MAX_HP": "maxHp", "0": "maxHp",
-        "ATK": "atk", "1": "atk",
-        "DEF": "def", "2": "def",
-        "MAGIC_RESISTANCE": "magicResistance", "3": "magicResistance",
-        "COST": "cost", "4": "cost",
-        "ATTACK_SPEED": "attackSpeed", "7": "attackSpeed",
-        "RESPAWN_TIME": "respawnTime", "21": "respawnTime",
+        "MAX_HP": "maxHp",
+        "0": "maxHp",
+        "ATK": "atk",
+        "1": "atk",
+        "DEF": "def",
+        "2": "def",
+        "MAGIC_RESISTANCE": "magicResistance",
+        "3": "magicResistance",
+        "COST": "cost",
+        "4": "cost",
+        "ATTACK_SPEED": "attackSpeed",
+        "7": "attackSpeed",
+        "RESPAWN_TIME": "respawnTime",
+        "21": "respawnTime",
     }
     for pi in range(min(max(0, pot - 1), len(cdata.get("potentialRanks") or []))):
         pr = cdata["potentialRanks"][pi]
-        pot_descs.append(f"P{pi+2}:{pr.get('description', '')}")
+        pot_descs.append(f"P{pi + 2}:{pr.get('description', '')}")
         buff = pr.get("buff") or {}
         mods = (buff.get("attributes") or {}).get("attributeModifiers") or []
         for mod in mods:
@@ -341,19 +401,31 @@ def apply_potentials(stats, cdata, pot):
 
 def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
     if not os.path.exists(box_path):
-        sys.exit(f"[box] 未找到干员箱导出文件: {box_path}\n\n{format_box_guide(box_path)}")
+        sys.exit(
+            f"[box] 未找到干员箱导出文件: {box_path}\n\n{format_box_guide(box_path)}"
+        )
     if not force and is_box_cache_fresh(box_path):
-        print(f"[box] user/owned_operators_full.json is already up-to-date with {os.path.relpath(box_path, WORKSPACE)} (use --force to rebuild).")
+        print(
+            f"[box] user/owned_operators_full.json is already up-to-date with {os.path.relpath(box_path, WORKSPACE)} (use --force to rebuild)."
+        )
         return
 
-    gamedata_dir = gamedata_dir_getter() if callable(gamedata_dir_getter) else gamedata_dir_getter
+    gamedata_dir = (
+        gamedata_dir_getter() if callable(gamedata_dir_getter) else gamedata_dir_getter
+    )
     os.makedirs(USER_DIR, exist_ok=True)
     with open(box_path, encoding="utf-8-sig") as f:
         box = json.load(f)
 
-    char_table = load_game_json(gamedata_dir, os.path.join("excel", "character_table.json"))
-    skill_table = load_game_json(gamedata_dir, os.path.join("excel", "skill_table.json"))
-    range_table = load_game_json(gamedata_dir, os.path.join("excel", "range_table.json"))
+    char_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "character_table.json")
+    )
+    skill_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "skill_table.json")
+    )
+    range_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "range_table.json")
+    )
 
     owned = [op for op in box if op.get("own")]
     owned.sort(key=lambda x: (x["elite"], x["level"], x["rarity"]), reverse=True)
@@ -380,22 +452,28 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
         range_grids = get_range_grids(range_table, range_id)
 
         talents_out = []
-        for t in (cdata.get("talents") or []):
+        for t in cdata.get("talents") or []:
             best = None
-            for cand in (t.get("candidates") or []):
+            for cand in t.get("candidates") or []:
                 uc = cand.get("unlockCondition") or {}
                 req_phase = parse_phase(uc.get("phase", 0))
                 req_lv = uc.get("level", 1)
                 req_pot = cand.get("requiredPotentialRank", 0)
-                if (elite > req_phase or (elite == req_phase and level >= req_lv)) and (pot - 1) >= req_pot:
+                if (elite > req_phase or (elite == req_phase and level >= req_lv)) and (
+                    pot - 1
+                ) >= req_pot:
                     best = cand
             if best:
-                talents_out.append({
-                    "name": best.get("name"),
-                    "desc": format_desc(best.get("description"), best.get("blackboard")),
-                    "blackboard": best.get("blackboard"),
-                    "rangeId": best.get("rangeId"),
-                })
+                talents_out.append(
+                    {
+                        "name": best.get("name"),
+                        "desc": format_desc(
+                            best.get("description"), best.get("blackboard")
+                        ),
+                        "blackboard": best.get("blackboard"),
+                        "rangeId": best.get("rangeId"),
+                    }
+                )
 
         skills_out = []
         for si, sk in enumerate(cdata.get("skills") or [], start=1):
@@ -416,38 +494,50 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
             sp7 = lv7.get("spData") or {}
             sp4 = lv4.get("spData") or {}
             sk_range_id = lv7.get("rangeId") or range_id
-            skills_out.append({
-                "index": si,
-                "skillId": sk_id,
-                "unlocked": unlocked,
-                "name": lv7.get("name", ""),
-                "skillType": lv7.get("skillType"),
-                "spType": sp7.get("spType"),
-                "initSp_lv7": sp7.get("initSp"),
-                "spCost_lv7": sp7.get("spCost"),
-                "maxChargeTime_lv7": sp7.get("maxChargeTime"),
-                "duration_lv7": lv7.get("duration"),
-                "initSp_lv4": sp4.get("initSp"),
-                "spCost_lv4": sp4.get("spCost"),
-                "maxChargeTime_lv4": sp4.get("maxChargeTime"),
-                "duration_lv4": lv4.get("duration"),
-                "rangeId": sk_range_id,
-                "rangeGrids": get_range_grids(range_table, sk_range_id),
-                "desc_lv7": format_desc(lv7.get("description"), lv7.get("blackboard")),
-                "desc_lv4": format_desc(lv4.get("description"), lv4.get("blackboard")),
-                "desc_lv10": format_desc(lv10.get("description"), lv10.get("blackboard")),
-                "blackboard_lv7": lv7.get("blackboard"),
-                "blackboard_lv4": lv4.get("blackboard"),
-            })
+            skills_out.append(
+                {
+                    "index": si,
+                    "skillId": sk_id,
+                    "unlocked": unlocked,
+                    "name": lv7.get("name", ""),
+                    "skillType": lv7.get("skillType"),
+                    "spType": sp7.get("spType"),
+                    "initSp_lv7": sp7.get("initSp"),
+                    "spCost_lv7": sp7.get("spCost"),
+                    "maxChargeTime_lv7": sp7.get("maxChargeTime"),
+                    "duration_lv7": lv7.get("duration"),
+                    "initSp_lv4": sp4.get("initSp"),
+                    "spCost_lv4": sp4.get("spCost"),
+                    "maxChargeTime_lv4": sp4.get("maxChargeTime"),
+                    "duration_lv4": lv4.get("duration"),
+                    "rangeId": sk_range_id,
+                    "rangeGrids": get_range_grids(range_table, sk_range_id),
+                    "desc_lv7": format_desc(
+                        lv7.get("description"), lv7.get("blackboard")
+                    ),
+                    "desc_lv4": format_desc(
+                        lv4.get("description"), lv4.get("blackboard")
+                    ),
+                    "desc_lv10": format_desc(
+                        lv10.get("description"), lv10.get("blackboard")
+                    ),
+                    "blackboard_lv7": lv7.get("blackboard"),
+                    "blackboard_lv4": lv4.get("blackboard"),
+                }
+            )
 
         trait = format_desc(cdata.get("description"), None)
         if cdata.get("trait") and cdata["trait"].get("candidates"):
             best_tr = None
             for cand in cdata["trait"]["candidates"]:
-                if elite >= parse_phase((cand.get("unlockCondition") or {}).get("phase", 0)):
+                if elite >= parse_phase(
+                    (cand.get("unlockCondition") or {}).get("phase", 0)
+                ):
                     best_tr = cand
             if best_tr and best_tr.get("overrideDescripton"):
-                trait = format_desc(best_tr["overrideDescripton"], best_tr.get("blackboard"))
+                trait = format_desc(
+                    best_tr["overrideDescripton"], best_tr.get("blackboard")
+                )
 
         entry = {
             "id": cid,
@@ -463,7 +553,17 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
             "trait": trait,
             "stats": {
                 k: stats.get(k)
-                for k in ("maxHp", "atk", "def", "magicResistance", "cost", "blockCnt", "baseAttackTime", "attackSpeed", "respawnTime")
+                for k in (
+                    "maxHp",
+                    "atk",
+                    "def",
+                    "magicResistance",
+                    "cost",
+                    "blockCnt",
+                    "baseAttackTime",
+                    "attackSpeed",
+                    "respawnTime",
+                )
             },
             "rangeId": range_id,
             "rangeGrids": range_grids,
@@ -493,7 +593,9 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
                     f"lv4: init={sk['initSp_lv4']}, sp={sk['spCost_lv4']}, dur={sk['duration_lv4']}s): {sk['desc_lv7']}"
                 )
             else:
-                summary_lines.append(f"  S{sk['index']} [{sk['name']}] (LOCKED at E{elite})")
+                summary_lines.append(
+                    f"  S{sk['index']} [{sk['name']}] (LOCKED at E{elite})"
+                )
 
     tokens_out = {}
     for tk in sorted(token_keys):
@@ -514,7 +616,12 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
                 ],
                 "talents": [
                     [
-                        {"name": c.get("name"), "desc": format_desc(c.get("description"), c.get("blackboard"))}
+                        {
+                            "name": c.get("name"),
+                            "desc": format_desc(
+                                c.get("description"), c.get("blackboard")
+                            ),
+                        }
                         for c in (t.get("candidates") or [])
                     ]
                     for t in (tdata.get("talents") or [])
@@ -538,7 +645,9 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
         json.dump(out_obj, f, ensure_ascii=False, indent=2)
     with open(sum_path, "w", encoding="utf-8") as f:
         f.write("\n".join(summary_lines))
-    print(f"[box] Wrote {full_path} ({len(full_ops)} ops, {len(tokens_out)} tokens) and {sum_path} ({len(summary_lines)} lines)")
+    print(
+        f"[box] Wrote {full_path} ({len(full_ops)} ops, {len(tokens_out)} tokens) and {sum_path} ({len(summary_lines)} lines)"
+    )
 
 
 def resolve_enemy(enemy_db, handbook_data, eid, elv=0, ov=None):
@@ -584,8 +693,12 @@ def resolve_enemy(enemy_db, handbook_data, eid, elv=0, ov=None):
         "skills": merged_top.get("skills"),
         "spData": merged_top.get("spData"),
         "ability": strip_tags(hb.get("ability") or ""),
-        "abilityList": [strip_tags(a.get("text", "")) for a in (hb.get("abilityList") or [])],
-        "desc": strip_tags(merged_top.get("description") or hb.get("description") or ""),
+        "abilityList": [
+            strip_tags(a.get("text", "")) for a in (hb.get("abilityList") or [])
+        ],
+        "desc": strip_tags(
+            merged_top.get("description") or hb.get("description") or ""
+        ),
     }
 
 
@@ -625,14 +738,28 @@ def tile_sym(t):
 
 def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
     os.makedirs(TEMP_DIR, exist_ok=True)
-    stage_table = load_game_json(gamedata_dir, os.path.join("excel", "stage_table.json"))
-    enemy_db_raw = load_game_json(gamedata_dir, os.path.join("levels", "enemydata", "enemy_database.json"))
-    enemy_handbook = load_game_json(gamedata_dir, os.path.join("excel", "enemy_handbook_table.json"))
-    char_table = load_game_json(gamedata_dir, os.path.join("excel", "character_table.json"))
-    skill_table = load_game_json(gamedata_dir, os.path.join("excel", "skill_table.json"))
+    stage_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "stage_table.json")
+    )
+    enemy_db_raw = load_game_json(
+        gamedata_dir, os.path.join("levels", "enemydata", "enemy_database.json")
+    )
+    enemy_handbook = load_game_json(
+        gamedata_dir, os.path.join("excel", "enemy_handbook_table.json")
+    )
+    char_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "character_table.json")
+    )
+    skill_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "skill_table.json")
+    )
 
     camp_path = os.path.join(gamedata_dir, "excel", "campaign_table.json")
-    camp_table = load_game_json(gamedata_dir, os.path.join("excel", "campaign_table.json")) if os.path.exists(camp_path) else {}
+    camp_table = (
+        load_game_json(gamedata_dir, os.path.join("excel", "campaign_table.json"))
+        if os.path.exists(camp_path)
+        else {}
+    )
 
     enemy_db = {e["Key"]: e["Value"] for e in enemy_db_raw["enemies"]}
     handbook_data = enemy_handbook.get("enemyData", {})
@@ -661,7 +788,9 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
             matched_ids.add(sid)
 
     if not matches:
-        sys.exit(f"[stage] Resolved stage IDs {[r.stage_id for r in resolved]} not found in local stage_table.json")
+        sys.exit(
+            f"[stage] Resolved stage IDs {[r.stage_id for r in resolved]} not found in local stage_table.json"
+        )
 
     # Ensure hardStagedId / #f# / #s are expanded in local stage_table as well (e.g. when source='prts_plus')
     for sid, s in list(matches):
@@ -674,7 +803,9 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
                 matches.append((cid, stages_map[cid]))
                 matched_ids.add(cid)
 
-    safe_slug = slug or re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff]+", "_", query.strip()).strip("_")
+    safe_slug = slug or re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff]+", "_", query.strip()).strip(
+        "_"
+    )
     lines = [f"=== Stage Query: {query} (matched {len(matches)} entries) ==="]
     level_ids = []
     for sid, s in matches:
@@ -685,7 +816,10 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
             f"description={strip_tags(s.get('description', ''))}"
         )
         if camp_table and sid in camp_table.get("campaigns", {}):
-            lines.append("  CampaignTable: " + json.dumps(camp_table["campaigns"][sid], ensure_ascii=False))
+            lines.append(
+                "  CampaignTable: "
+                + json.dumps(camp_table["campaigns"][sid], ensure_ascii=False)
+            )
         lid = s.get("levelId")
         if lid and lid not in level_ids:
             level_ids.append(lid)
@@ -706,8 +840,12 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
             json.dump(lv, f, ensure_ascii=False, indent=2)
         exported_levels.append(out_json_path)
 
-        lines.append(f"\n================ LEVEL {out_json_name} ({lid}) ================")
-        lines.append("Options: " + json.dumps(lv.get("options", {}), ensure_ascii=False))
+        lines.append(
+            f"\n================ LEVEL {out_json_name} ({lid}) ================"
+        )
+        lines.append(
+            "Options: " + json.dumps(lv.get("options", {}), ensure_ascii=False)
+        )
         for field in ("runes", "globalBuffs", "extraRoutes", "branches"):
             if lv.get(field):
                 lines.append(f"{field}: " + json.dumps(lv[field], ensure_ascii=False))
@@ -724,20 +862,31 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
             pre = lv["predefines"]
             lines.append("Predefines (raw): " + json.dumps(pre, ensure_ascii=False))
             seen_keys = set()
-            for bucket in ("characterInsts", "tokenInsts", "characterCards", "tokenCards"):
+            for bucket in (
+                "characterInsts",
+                "tokenInsts",
+                "characterCards",
+                "tokenCards",
+            ):
                 for item in pre.get(bucket) or []:
                     pos = item.get("position")
                     inst = item.get("inst") or {}
                     ck = inst.get("characterKey")
                     if pos is not None:
-                        lines.append(f"  [{bucket}] alias={item.get('alias')} key={ck} MAA_pos={to_maa(pos)} dir={item.get('direction')}")
+                        lines.append(
+                            f"  [{bucket}] alias={item.get('alias')} key={ck} MAA_pos={to_maa(pos)} dir={item.get('direction')}"
+                        )
                     if ck and ck not in seen_keys and ck in char_table:
                         seen_keys.add(ck)
                         c = char_table[ck]
-                        lines.append(f"  [Predefine Unit {ck}] name={c.get('name')} desc={strip_tags(c.get('description', ''))}")
+                        lines.append(
+                            f"  [Predefine Unit {ck}] name={c.get('name')} desc={strip_tags(c.get('description', ''))}"
+                        )
                         if c.get("phases"):
                             p = c["phases"][-1]
-                            lines.append(f"    attrs={p.get('attributesKeyFrames', [{}])[-1].get('data')} rangeId={p.get('rangeId')}")
+                            lines.append(
+                                f"    attrs={p.get('attributesKeyFrames', [{}])[-1].get('data')} rangeId={p.get('rangeId')}"
+                            )
                         for sk in c.get("skills") or []:
                             skid = sk.get("skillId")
                             if skid and skid in skill_table:
@@ -747,7 +896,9 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
                                     f"sp={lv0.get('spData')} dur={lv0.get('duration')} bb={lv0.get('blackboard')}"
                                 )
 
-        lines.append(f"\nMap dimensions: {cols} cols (x: 0..{cols-1}) x {rows} rows (y: 0..{rows-1})")
+        lines.append(
+            f"\nMap dimensions: {cols} cols (x: 0..{cols - 1}) x {rows} rows (y: 0..{rows - 1})"
+        )
         tile_summary = {}
         used_tile_keys = set()
         for y in range(rows):
@@ -755,7 +906,13 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
                 t = tiles[grid[y][x]]
                 tk = t.get("tileKey")
                 used_tile_keys.add(tk)
-                key = (tk, t.get("buildableType"), t.get("passableMask"), t.get("heightType"), json.dumps(t.get("blackboard"), ensure_ascii=False))
+                key = (
+                    tk,
+                    t.get("buildableType"),
+                    t.get("passableMask"),
+                    t.get("heightType"),
+                    json.dumps(t.get("blackboard"), ensure_ascii=False),
+                )
                 tile_summary.setdefault(key, []).append((x, y))
 
         lines.append("\nTile types:")
@@ -764,29 +921,37 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
 
         tile_desc_lines = [
             f"  {tk}: name={tile_info[tk].get('name')} | desc={strip_tags(tile_info[tk].get('description', ''))}"
-            for tk in sorted(used_tile_keys) if tk in tile_info and tile_info[tk].get("description")
+            for tk in sorted(used_tile_keys)
+            if tk in tile_info and tile_info[tk].get("description")
         ]
         if tile_desc_lines:
             lines.append("\nSpecial TileInfo:")
             lines.extend(tile_desc_lines)
 
-        lines.append(f"\nASCII Map (MAA coords x=0..{cols-1}, y=0..{rows-1}):")
+        lines.append(f"\nASCII Map (MAA coords x=0..{cols - 1}, y=0..{rows - 1}):")
         lines.append("    " + " ".join(f"{x:2d}" for x in range(cols)))
         for y in range(rows):
-            lines.append(f"y={y:2d} " + " ".join(tile_sym(tiles[grid[y][x]]) for x in range(cols)))
+            lines.append(
+                f"y={y:2d} "
+                + " ".join(tile_sym(tiles[grid[y][x]]) for x in range(cols))
+            )
 
         enemies_parsed = {}
         for ref in lv.get("enemyDbRefs", []):
             eid = ref["id"]
             elv = ref.get("level", 0)
             key = f"{eid}#lv{elv}" if eid in enemies_parsed else eid
-            enemies_parsed[key] = resolve_enemy(enemy_db, handbook_data, eid, elv, ref.get("overwrittenData"))
+            enemies_parsed[key] = resolve_enemy(
+                enemy_db, handbook_data, eid, elv, ref.get("overwrittenData")
+            )
 
         # Catch summoned/derivative enemy IDs referenced inside level json
         raw_str = json.dumps(lv, ensure_ascii=False)
         for extra_eid in sorted(set(re.findall(r"enemy_\d+_[a-zA-Z0-9_]+", raw_str))):
             if extra_eid not in enemies_parsed and extra_eid in enemy_db:
-                enemies_parsed[extra_eid] = resolve_enemy(enemy_db, handbook_data, extra_eid, 0, None)
+                enemies_parsed[extra_eid] = resolve_enemy(
+                    enemy_db, handbook_data, extra_eid, 0, None
+                )
 
         lines.append(f"\nEnemies in stage ({len(enemies_parsed)}):")
         for ek, ed in enemies_parsed.items():
@@ -803,9 +968,13 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
             if ed["desc"]:
                 lines.append(f"    Desc: {ed['desc']}")
             if ed["talentBlackboard"]:
-                lines.append(f"    TalentBB: {json.dumps(ed['talentBlackboard'], ensure_ascii=False)}")
+                lines.append(
+                    f"    TalentBB: {json.dumps(ed['talentBlackboard'], ensure_ascii=False)}"
+                )
             if ed["skills"]:
-                lines.append(f"    Skills: {json.dumps(ed['skills'], ensure_ascii=False)}")
+                lines.append(
+                    f"    Skills: {json.dumps(ed['skills'], ensure_ascii=False)}"
+                )
 
         all_enemies_parsed.update(enemies_parsed)
 
@@ -816,7 +985,7 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
             sp = to_maa(r["startPosition"])
             ep = to_maa(r["endPosition"])
             cps = []
-            for cp in (r.get("checkpoints") or []):
+            for cp in r.get("checkpoints") or []:
                 t = cp["type"]
                 if t == "MOVE":
                     cps.append(f"MOVE{to_maa(cp['position'])}")
@@ -828,7 +997,9 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
                     cps.append(f"APPEAR{to_maa(cp['position'])}")
                 else:
                     cps.append(f"{t}{to_maa(cp['position'])}(t={cp.get('time', 0)})")
-            lines.append(f"  R{idx:2d} [{r.get('motionMode')}]: START{sp} -> {' -> '.join(cps)} -> END{ep}")
+            lines.append(
+                f"  R{idx:2d} [{r.get('motionMode')}]: START{sp} -> {' -> '.join(cps)} -> END{ep}"
+            )
 
         lines.append("\nWaves:")
         for wi, w in enumerate(lv.get("waves", [])):
@@ -852,7 +1023,9 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
         json.dump(all_enemies_parsed, f, ensure_ascii=False, indent=2)
     with open(summary_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    print(f"[stage] Wrote {summary_path} ({len(lines)} lines), {enemies_path} ({len(all_enemies_parsed)} enemies), levels={exported_levels}")
+    print(
+        f"[stage] Wrote {summary_path} ({len(lines)} lines), {enemies_path} ({len(all_enemies_parsed)} enemies), levels={exported_levels}"
+    )
 
 
 def dump_core_bb(names):
@@ -898,10 +1071,16 @@ def dump_core_bb(names):
 
 def extract_upgrade_targets(gamedata_dir, box_path, spec_str):
     if not os.path.exists(box_path):
-        sys.exit(f"[upgrade] 未找到干员箱导出文件: {box_path}\n\n{format_box_guide(box_path)}")
+        sys.exit(
+            f"[upgrade] 未找到干员箱导出文件: {box_path}\n\n{format_box_guide(box_path)}"
+        )
     os.makedirs(TEMP_DIR, exist_ok=True)
-    char_table = load_game_json(gamedata_dir, os.path.join("excel", "character_table.json"))
-    skill_table = load_game_json(gamedata_dir, os.path.join("excel", "skill_table.json"))
+    char_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "character_table.json")
+    )
+    skill_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "skill_table.json")
+    )
     with open(box_path, encoding="utf-8-sig") as f:
         box = {o["name"]: o for o in json.load(f) if o.get("own")}
 
@@ -928,17 +1107,30 @@ def extract_upgrade_targets(gamedata_dir, box_path, spec_str):
                 uc = cand.get("unlockCondition") or {}
                 req_e = parse_phase(uc.get("phase", 0))
                 req_l = uc.get("level", 1)
-                if (e > req_e or (e == req_e and lv >= req_l)) and (pot - 1) >= cand.get("requiredPotentialRank", 0):
+                if (e > req_e or (e == req_e and lv >= req_l)) and (
+                    pot - 1
+                ) >= cand.get("requiredPotentialRank", 0):
                     best = cand
             if best:
-                talents.append({"name": best.get("name"), "desc": format_desc(best.get("description"), best.get("blackboard")), "bb": best.get("blackboard")})
+                talents.append(
+                    {
+                        "name": best.get("name"),
+                        "desc": format_desc(
+                            best.get("description"), best.get("blackboard")
+                        ),
+                        "bb": best.get("blackboard"),
+                    }
+                )
         s3 = None
         if e >= 2 and len(cdata.get("skills") or []) >= 3:
             skid = cdata["skills"][2].get("skillId")
             if skid and skid in skill_table:
-                l7 = skill_table[skid]["levels"][min(6, len(skill_table[skid]["levels"]) - 1)]
+                l7 = skill_table[skid]["levels"][
+                    min(6, len(skill_table[skid]["levels"]) - 1)
+                ]
                 s3 = {
-                    "name": l7.get("name"), "skillType": l7.get("skillType"),
+                    "name": l7.get("name"),
+                    "skillType": l7.get("skillType"),
                     "spType": (l7.get("spData") or {}).get("spType"),
                     "initSp": (l7.get("spData") or {}).get("initSp"),
                     "spCost": (l7.get("spData") or {}).get("spCost"),
@@ -946,14 +1138,35 @@ def extract_upgrade_targets(gamedata_dir, box_path, spec_str):
                     "desc": format_desc(l7.get("description"), l7.get("blackboard")),
                     "bb": l7.get("blackboard"),
                 }
-        out.setdefault(name.strip(), {"current": {"elite": b["elite"], "level": b["level"], "potential": pot}, "upgrades": {}})
+        out.setdefault(
+            name.strip(),
+            {
+                "current": {"elite": b["elite"], "level": b["level"], "potential": pot},
+                "upgrades": {},
+            },
+        )
         key = f"E{e}Lv{lv}"
         out[name.strip()]["upgrades"][key] = {
-            "stats": {k: stats.get(k) for k in ("maxHp", "atk", "def", "magicResistance", "cost", "blockCnt", "baseAttackTime", "attackSpeed", "respawnTime")},
+            "stats": {
+                k: stats.get(k)
+                for k in (
+                    "maxHp",
+                    "atk",
+                    "def",
+                    "magicResistance",
+                    "cost",
+                    "blockCnt",
+                    "baseAttackTime",
+                    "attackSpeed",
+                    "respawnTime",
+                )
+            },
             "talents": talents,
             "s3": s3,
         }
-        print(f"  {name.strip()} {key}: HP={stats['maxHp']} ATK={stats['atk']} DEF={stats['def']} RES={stats['magicResistance']} Cost={stats['cost']} Blk={stats['blockCnt']}")
+        print(
+            f"  {name.strip()} {key}: HP={stats['maxHp']} ATK={stats['atk']} DEF={stats['def']} RES={stats['magicResistance']} Cost={stats['cost']} Blk={stats['blockCnt']}"
+        )
 
     out_path = os.path.join(TEMP_DIR, "upgrade_targets.json")
     with open(out_path, "w", encoding="utf-8") as f:
@@ -963,13 +1176,31 @@ def extract_upgrade_targets(gamedata_dir, box_path, spec_str):
 
 def main():
     p = argparse.ArgumentParser(description="明日方舟关卡与干员箱通用提取工具")
-    p.add_argument("--config", default=DEFAULT_CONFIG, help="个人配置文件路径（默认 user/config.json）")
-    p.add_argument("--gamedata", default=None, help="覆盖配置中的 gamedata 根目录（直接包含 excel/ 与 levels/）")
+    p.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG,
+        help="个人配置文件路径（默认 user/config.json）",
+    )
+    p.add_argument(
+        "--gamedata",
+        default=None,
+        help="覆盖配置中的 gamedata 根目录（直接包含 excel/ 与 levels/）",
+    )
     p.add_argument("--box-file", default=DEFAULT_BOX, help="MAA 导出的干员箱 JSON 路径")
-    p.add_argument("--check-env", action="store_true", help="首次使用环境自检并输出缺失项配置引导")
-    p.add_argument("--verify-gamedata", action="store_true", help="配合 --check-env 使用，校验外部游戏数据目录核心文件可读性")
-    p.add_argument("--box", action="store_true", help="提取/同步当前拥有干员全量数据至 user/")
-    p.add_argument("--force", action="store_true", help="强制重建 user/owned_operators_full.json")
+    p.add_argument(
+        "--check-env", action="store_true", help="首次使用环境自检并输出缺失项配置引导"
+    )
+    p.add_argument(
+        "--verify-gamedata",
+        action="store_true",
+        help="配合 --check-env 使用，校验外部游戏数据目录核心文件可读性",
+    )
+    p.add_argument(
+        "--box", action="store_true", help="提取/同步当前拥有干员全量数据至 user/"
+    )
+    p.add_argument(
+        "--force", action="store_true", help="强制重建 user/owned_operators_full.json"
+    )
     p.add_argument("--stage", help="按 code/stageId/中文名 提取关卡（含突袭）至 temp/")
     p.add_argument(
         "--stage-source",
@@ -978,7 +1209,11 @@ def main():
         help="关卡名称解析数据源：local（默认，本地 stage_table.json）或 prts_plus（MAA 作业站）",
     )
     p.add_argument("--slug", help="自定义输出文件名后缀（默认由 --stage 自动生成）")
-    p.add_argument("--core-bb", nargs="+", help="从 user/owned_operators_full.json 打印指定干员的 blackboard")
+    p.add_argument(
+        "--core-bb",
+        nargs="+",
+        help="从 user/owned_operators_full.json 打印指定干员的 blackboard",
+    )
     p.add_argument("--upgrade", help='推演升练度属性，格式如 "塞雷娅:E2Lv40,煌:E2Lv60"')
     args = p.parse_args()
 
@@ -1001,7 +1236,9 @@ def main():
     if args.box:
         extract_owned_operators(get_gd, args.box_file, force=args.force)
     if args.stage:
-        extract_stage(get_gd(), args.stage, slug=args.slug, stage_source=args.stage_source)
+        extract_stage(
+            get_gd(), args.stage, slug=args.slug, stage_source=args.stage_source
+        )
     if args.core_bb:
         dump_core_bb(args.core_bb)
     if args.upgrade:

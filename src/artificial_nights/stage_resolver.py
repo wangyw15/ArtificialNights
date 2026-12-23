@@ -224,7 +224,9 @@ def load_prts_plus_stages(
         resp.raise_for_status()
         payload = resp.json()
     except httpx2.HTTPError as ex:
-        raise RuntimeError(f"请求 {base_url.rstrip('/')}/arknights/level 失败: {ex}") from ex
+        raise RuntimeError(
+            f"请求 {base_url.rstrip('/')}/arknights/level 失败: {ex}"
+        ) from ex
     except ValueError as ex:
         raise RuntimeError(f"解析 /arknights/level 响应 JSON 失败: {ex}") from ex
     finally:
@@ -236,7 +238,9 @@ def load_prts_plus_stages(
     status_code = payload.get("status_code")
     if status_code is not None and int(status_code) != 200:
         msg = payload.get("message") or payload.get("data") or "未知错误"
-        raise RuntimeError(f"/arknights/level 返回错误 (status_code={status_code}): {msg}")
+        raise RuntimeError(
+            f"/arknights/level 返回错误 (status_code={status_code}): {msg}"
+        )
 
     raw_levels = payload.get("data")
     if not isinstance(raw_levels, list):
@@ -297,7 +301,18 @@ def _stage_variant_rank(rec: StageRecord, pref: str | None) -> tuple[int, int, s
 
     cat_prio = (
         0
-        if rec.cat_one in ("主题曲", "活动关卡", "剿灭作战", "资源收集", "MAIN", "SUB", "ACTIVITY", "CAMPAIGN", "DAILY")
+        if rec.cat_one
+        in (
+            "主题曲",
+            "活动关卡",
+            "剿灭作战",
+            "资源收集",
+            "MAIN",
+            "SUB",
+            "ACTIVITY",
+            "CAMPAIGN",
+            "DAILY",
+        )
         else 1
     )
     return (variant_prio, cat_prio, rec.stage_id)
@@ -429,7 +444,9 @@ def resolve_stages(
       - expand_hard: 是否自动展开对应突袭/险地关（#f# / #s / hardStagedId）。
     """
     if source not in VALID_STAGE_SOURCES:
-        raise ValueError(f"不支持的数据源 source={source!r}，可选: {VALID_STAGE_SOURCES}")
+        raise ValueError(
+            f"不支持的数据源 source={source!r}，可选: {VALID_STAGE_SOURCES}"
+        )
 
     if source == "local":
         records: Sequence[StageRecord] = load_local_stages(

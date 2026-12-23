@@ -20,30 +20,157 @@ WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_OPS_DB = os.path.join(WORKSPACE, "user", "owned_operators_full.json")
 
 RHODES_ISLAND_OPS = {
-    "阿米娅", "凯尔希·思衡托", "煌", "迷迭香", "艾雅法拉", "白面鸮", "末药",
-    "桃金娘", "极境", "卡缇", "米格鲁", "芬", "克洛丝", "炎熔", "芙蓉", "斑点", "史尔特尔",
+    "阿米娅",
+    "凯尔希·思衡托",
+    "煌",
+    "迷迭香",
+    "艾雅法拉",
+    "白面鸮",
+    "末药",
+    "桃金娘",
+    "极境",
+    "卡缇",
+    "米格鲁",
+    "芬",
+    "克洛丝",
+    "炎熔",
+    "芙蓉",
+    "斑点",
+    "史尔特尔",
 }
 
 # 已内置专属精细逻辑的预设干员；其他所有干员自动按 subProfessionId + blackboard 通用引擎仿真
 SPECIALIZED_OPS = {
-    "圣聆初雪", "艾雅法拉", "蕾缪安", "斩业星熊", "凯尔希·思衡托", "予愿安洁莉娜",
-    "丰川祥子", "白面鸮", "塞雷娅", "煌", "桃金娘", "极境", "德克萨斯", "讯使",
-    "灰烬", "能天使", "迷迭香", "末药", "闪灵", "卡缇", "史尔特尔",
-    "米格鲁", "星熊", "角峰", "芬", "斑点",
+    "圣聆初雪",
+    "艾雅法拉",
+    "蕾缪安",
+    "斩业星熊",
+    "凯尔希·思衡托",
+    "予愿安洁莉娜",
+    "丰川祥子",
+    "白面鸮",
+    "塞雷娅",
+    "煌",
+    "桃金娘",
+    "极境",
+    "德克萨斯",
+    "讯使",
+    "灰烬",
+    "能天使",
+    "迷迭香",
+    "末药",
+    "闪灵",
+    "卡缇",
+    "史尔特尔",
+    "米格鲁",
+    "星熊",
+    "角峰",
+    "芬",
+    "斑点",
 }
 
 # 常见关卡预置可部署装置（predefines.tokenCards）基础数值表，免除各关临时脚本重复手工注入
 KNOWN_STAGE_TOKENS = {
-    "trap_045_dublst": {"name": "爆破装置", "position": "MELEE", "cost": 5, "maxHp": 100, "atk": 2000, "def": 0, "blockCnt": 0, "instant_consume": True},
-    "trap_001_crate": {"name": "障碍物", "position": "MELEE", "cost": 5, "maxHp": 5000, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": False},
-    "trap_002_emp": {"name": "干扰地雷", "position": "MELEE", "cost": 5, "maxHp": 100, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": True},
-    "trap_005_sensor": {"name": "侦测器", "position": "MELEE", "cost": 5, "maxHp": 1000, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": False},
-    "trap_006_antidr": {"name": "防空符文", "position": "RANGED", "cost": 5, "maxHp": 1000, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": False},
-    "trap_012_mine": {"name": "地雷", "position": "MELEE", "cost": 5, "maxHp": 100, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": True},
-    "trap_020_roadblock": {"name": "路障", "position": "MELEE", "cost": 5, "maxHp": 5000, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": False},
-    "trap_032_mound": {"name": "土石堆", "position": "MELEE", "cost": 5, "maxHp": 5000, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": False},
-    "trap_080_garage": {"name": "便携补给站", "position": "MELEE", "cost": 5, "maxHp": 2000, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": False},
-    "trap_238_hlice": {"name": "冰淇淋机", "position": "MELEE", "cost": 5, "maxHp": 2000, "atk": 0, "def": 0, "blockCnt": 0, "instant_consume": False},
+    "trap_045_dublst": {
+        "name": "爆破装置",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 100,
+        "atk": 2000,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": True,
+    },
+    "trap_001_crate": {
+        "name": "障碍物",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 5000,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": False,
+    },
+    "trap_002_emp": {
+        "name": "干扰地雷",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 100,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": True,
+    },
+    "trap_005_sensor": {
+        "name": "侦测器",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 1000,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": False,
+    },
+    "trap_006_antidr": {
+        "name": "防空符文",
+        "position": "RANGED",
+        "cost": 5,
+        "maxHp": 1000,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": False,
+    },
+    "trap_012_mine": {
+        "name": "地雷",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 100,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": True,
+    },
+    "trap_020_roadblock": {
+        "name": "路障",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 5000,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": False,
+    },
+    "trap_032_mound": {
+        "name": "土石堆",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 5000,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": False,
+    },
+    "trap_080_garage": {
+        "name": "便携补给站",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 2000,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": False,
+    },
+    "trap_238_hlice": {
+        "name": "冰淇淋机",
+        "position": "MELEE",
+        "cost": 5,
+        "maxHp": 2000,
+        "atk": 0,
+        "def": 0,
+        "blockCnt": 0,
+        "instant_consume": False,
+    },
 }
 
 
@@ -69,21 +196,23 @@ def _make_stage_token_entry(ckey, meta):
             "attackSpeed": 100.0,
         },
         "rangeGrids": [(0, 0), (1, 0)],
-        "skills": [{
-            "index": 1,
-            "unlocked": True,
-            "skillType": "PASSIVE",
-            "spType": "8",
-            "initSp_lv7": 0,
-            "spCost_lv7": 0,
-            "duration_lv7": 0.0,
-            "blackboard_lv7": [],
-            "initSp_lv4": 0,
-            "spCost_lv4": 0,
-            "duration_lv4": 0.0,
-            "blackboard_lv4": [],
-            "rangeGrids": [(0, 0), (1, 0)],
-        }],
+        "skills": [
+            {
+                "index": 1,
+                "unlocked": True,
+                "skillType": "PASSIVE",
+                "spType": "8",
+                "initSp_lv7": 0,
+                "spCost_lv7": 0,
+                "duration_lv7": 0.0,
+                "blackboard_lv7": [],
+                "initSp_lv4": 0,
+                "spCost_lv4": 0,
+                "duration_lv4": 0.0,
+                "blackboard_lv4": [],
+                "rangeGrids": [(0, 0), (1, 0)],
+            }
+        ],
     }
 
 
@@ -127,9 +256,9 @@ class StageContext:
         self.cost_inc_time = float(opts.get("costIncreaseTime", 1.0))
         self.max_life = int(opts.get("maxLifePoint", 3))
         self.kill_to_add_cost = 0.0
-        for gb in (self.lv.get("globalBuffs") or []):
+        for gb in self.lv.get("globalBuffs") or []:
             if gb.get("prefabKey") == "kill_to_add_cost":
-                for bb in (gb.get("blackboard") or []):
+                for bb in gb.get("blackboard") or []:
                     if bb.get("key") == "cost" and bb.get("value") is not None:
                         self.kill_to_add_cost += float(bb["value"])
         self.walkable = {
@@ -149,19 +278,24 @@ class StageContext:
                     self.sleep_tiles.add((x, y))
                 if tkey == "tile_healing":
                     ratio = 0.03
-                    for bb in (tinfo.get("blackboard") or []):
+                    for bb in tinfo.get("blackboard") or []:
                         if bb.get("key") == "HP_RECOVERY_PER_SEC_BY_MAX_HP_RATIO":
                             ratio = float(bb.get("value", 0.03))
                     self.healing_tiles[(x, y)] = ratio
                 elif tkey == "tile_infection":
-                    inf = {"atk": 0.5, "attack_speed": 50.0, "damage": 180.0, "duration": 300.0}
-                    for bb in (tinfo.get("blackboard") or []):
+                    inf = {
+                        "atk": 0.5,
+                        "attack_speed": 50.0,
+                        "damage": 180.0,
+                        "duration": 300.0,
+                    }
+                    for bb in tinfo.get("blackboard") or []:
                         k = bb.get("key")
                         if k in inf and bb.get("value") is not None:
                             inf[k] = float(bb["value"])
                     self.infection_tiles[(x, y)] = inf
         self.stage_tokens = {}
-        for tc in ((self.lv.get("predefines") or {}).get("tokenCards") or []):
+        for tc in (self.lv.get("predefines") or {}).get("tokenCards") or []:
             ck = (tc.get("inst") or {}).get("characterKey")
             if ck in KNOWN_STAGE_TOKENS:
                 meta = KNOWN_STAGE_TOKENS[ck]
@@ -172,7 +306,9 @@ class StageContext:
 
     def get_range(self, op_name, pos, direction, override_grids=None, ops_db=None):
         db = ops_db if ops_db is not None else self.ops_db
-        grids = override_grids if override_grids is not None else db[op_name]["rangeGrids"]
+        grids = (
+            override_grids if override_grids is not None else db[op_name]["rangeGrids"]
+        )
         ox, oy = pos
         res = set()
         for c, r in grids:
@@ -202,7 +338,11 @@ class StageContext:
         sp = self.to_maa(route["startPosition"])
         ep = self.to_maa(route["endPosition"])
         motion = route.get("motionMode", "WALK")
-        dirs = [(1, 0), (0, -1), (-1, 0), (0, 1)] if prefer_right else [(0, -1), (1, 0), (0, 1), (-1, 0)]
+        dirs = (
+            [(1, 0), (0, -1), (-1, 0), (0, 1)]
+            if prefer_right
+            else [(0, -1), (1, 0), (0, 1), (-1, 0)]
+        )
         segs = []
         cur = sp
         hidden = False
@@ -236,10 +376,21 @@ class StageContext:
                         segs.append(("MOVE", found[i], found[i + 1], 1.0))
             cur = target
 
-        for cp in (route.get("checkpoints") or []):
+        for cp in route.get("checkpoints") or []:
             t = cp["type"]
-            if t in ("WAIT_FOR_SECONDS", "WAIT_CURRENT_FRAGMENT_TIME", "WAIT_CURRENT_WAVE_TIME"):
-                segs.append(("WAIT_HIDDEN" if hidden else "WAIT", cur, cur, float(cp.get("time", 0.0))))
+            if t in (
+                "WAIT_FOR_SECONDS",
+                "WAIT_CURRENT_FRAGMENT_TIME",
+                "WAIT_CURRENT_WAVE_TIME",
+            ):
+                segs.append(
+                    (
+                        "WAIT_HIDDEN" if hidden else "WAIT",
+                        cur,
+                        cur,
+                        float(cp.get("time", 0.0)),
+                    )
+                )
             elif t == "DISAPPEAR":
                 hidden = True
                 segs.append(("DISAPPEAR", cur, cur, 0.0))
@@ -255,7 +406,9 @@ class StageContext:
             move_to(ep)
         return sp, ep, motion, segs
 
-    def build_spawns(self, cm=False, cm_stat_mul=1.0, prefer_right=True, enemy_modifier=None):
+    def build_spawns(
+        self, cm=False, cm_stat_mul=1.0, prefer_right=True, enemy_modifier=None
+    ):
         """
         构建全关敌人出生列表。
         - cm_stat_mul: 当 cm=True 时对敌方 HP/ATK/DEF 应用的统一倍率（默认 1.0；可按关卡突袭词条覆盖）
@@ -290,18 +443,26 @@ class StageContext:
                     k = act["key"]
                     b = self.edb[k]
                     at = b.get("attrs") or b.get("attributes") or {}
-                    sp, ep, motion, segs = self.parse_route_segs(self.lv["routes"][act["routeIndex"]], prefer_right=prefer_right)
+                    sp, ep, motion, segs = self.parse_route_segs(
+                        self.lv["routes"][act["routeIndex"]], prefer_right=prefer_right
+                    )
                     drain = 0.0
                     invincible_dur = 0.0
-                    for tb in (b.get("talentBlackboard") or []):
+                    for tb in b.get("talentBlackboard") or []:
                         if tb.get("key") == "periodic_damage.damage":
                             drain = float(tb.get("value", 0.0))
                         elif tb.get("key") == "invincible.duration":
                             invincible_dur = float(tb.get("value", 0.0))
-                    abil_txt = " ".join(b.get("abilityList") or []) + " " + (b.get("description") or "")
-                    unblockable = ("无法被阻挡" in abil_txt)
+                    abil_txt = (
+                        " ".join(b.get("abilityList") or [])
+                        + " "
+                        + (b.get("description") or "")
+                    )
+                    unblockable = "无法被阻挡" in abil_txt
                     splash_r = 1.0 if ("周围八格" in abil_txt or "mortar" in k) else 0.0
-                    multi_target = 2 if ("同时攻击两个目标" in abil_txt or "lunmag" in k) else 1
+                    multi_target = (
+                        2 if ("同时攻击两个目标" in abil_txt or "lunmag" in k) else 1
+                    )
                     total_dist = sum(s[3] for s in segs if s[0] == "MOVE")
                     dont_block = bool(act.get("dontBlockWave", False))
                     for c in range(cnt):
@@ -346,8 +507,11 @@ class StageContext:
                                             next(
                                                 (
                                                     bb.get("value", 30.0)
-                                                    for bb in (sk.get("blackboard") or [])
-                                                    if bb.get("key") == "projectile_life_time"
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
+                                                    if bb.get("key")
+                                                    == "projectile_life_time"
                                                 ),
                                                 30.0,
                                             )
@@ -367,7 +531,9 @@ class StageContext:
                                             next(
                                                 (
                                                     bb.get("value", 20.0)
-                                                    for bb in (sk.get("blackboard") or [])
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
                                                     if bb.get("key") == "duration"
                                                 ),
                                                 20.0,
@@ -405,10 +571,45 @@ class StageContext:
                                 (
                                     {
                                         "cd": float(sk.get("cooldown", 10.0) or 10.0),
-                                        "init_cd": float(sk.get("initCooldown", 0.0) or 0.0),
-                                        "dur": float(next((bb.get("value", 8.0) for bb in (sk.get("blackboard") or []) if bb.get("key") == "hit_duration"), 8.0)),
-                                        "atk_scale": float(next((bb.get("value", 0.5) for bb in (sk.get("blackboard") or []) if bb.get("key") == "atk_scale"), 0.5)),
-                                        "sp_delta": float(next((bb.get("value", -3.0) for bb in (sk.get("blackboard") or []) if bb.get("key") == "sp"), -3.0)),
+                                        "init_cd": float(
+                                            sk.get("initCooldown", 0.0) or 0.0
+                                        ),
+                                        "dur": float(
+                                            next(
+                                                (
+                                                    bb.get("value", 8.0)
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
+                                                    if bb.get("key") == "hit_duration"
+                                                ),
+                                                8.0,
+                                            )
+                                        ),
+                                        "atk_scale": float(
+                                            next(
+                                                (
+                                                    bb.get("value", 0.5)
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
+                                                    if bb.get("key") == "atk_scale"
+                                                ),
+                                                0.5,
+                                            )
+                                        ),
+                                        "sp_delta": float(
+                                            next(
+                                                (
+                                                    bb.get("value", -3.0)
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
+                                                    if bb.get("key") == "sp"
+                                                ),
+                                                -3.0,
+                                            )
+                                        ),
                                     }
                                     for sk in (b.get("skills") or [])
                                     if sk.get("prefabKey") == "DamageOrSp"
@@ -422,12 +623,50 @@ class StageContext:
                             "enhance_cfg": next(
                                 (
                                     {
-                                        "interval": float(next((bb.get("value", 6.0) for bb in (b.get("talentBlackboard") or []) if bb.get("key") == "SkillTrigger.interval"), 6.0)),
-                                        "ammo": int((b.get("spData") or {}).get("initSp", 5) or 5),
-                                        "atk_add": float(next((bb.get("value", 0.2) for bb in (sk.get("blackboard") or []) if bb.get("key") == "atk_add"), 0.2)),
-                                        "spd_add": float(next((bb.get("value", 0.2) for bb in (sk.get("blackboard") or []) if bb.get("key") == "move_speed_add"), 0.2)),
+                                        "interval": float(
+                                            next(
+                                                (
+                                                    bb.get("value", 6.0)
+                                                    for bb in (
+                                                        b.get("talentBlackboard") or []
+                                                    )
+                                                    if bb.get("key")
+                                                    == "SkillTrigger.interval"
+                                                ),
+                                                6.0,
+                                            )
+                                        ),
+                                        "ammo": int(
+                                            (b.get("spData") or {}).get("initSp", 5)
+                                            or 5
+                                        ),
+                                        "atk_add": float(
+                                            next(
+                                                (
+                                                    bb.get("value", 0.2)
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
+                                                    if bb.get("key") == "atk_add"
+                                                ),
+                                                0.2,
+                                            )
+                                        ),
+                                        "spd_add": float(
+                                            next(
+                                                (
+                                                    bb.get("value", 0.2)
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
+                                                    if bb.get("key") == "move_speed_add"
+                                                ),
+                                                0.2,
+                                            )
+                                        ),
                                         "base_atk": float(at.get("atk", 0.0)) * mul,
-                                        "base_spd": float(at.get("moveSpeed", 1.0)) * self.move_mul,
+                                        "base_spd": float(at.get("moveSpeed", 1.0))
+                                        * self.move_mul,
                                     }
                                     for sk in (b.get("skills") or [])
                                     if sk.get("prefabKey") == "ForeverEnhance"
@@ -440,24 +679,40 @@ class StageContext:
                                 (
                                     {
                                         "cd": float(sk.get("cooldown", 35.0) or 35.0),
-                                        "init_cd": float(sk.get("initCooldown", sk.get("cooldown", 35.0)) or 35.0),
+                                        "init_cd": float(
+                                            sk.get(
+                                                "initCooldown", sk.get("cooldown", 35.0)
+                                            )
+                                            or 35.0
+                                        ),
                                         "max_cnt": int(
                                             next(
-                                                (bb.get("value", 2) for bb in (sk.get("blackboard") or []) if bb.get("key") == "max_cnt"),
+                                                (
+                                                    bb.get("value", 2)
+                                                    for bb in (
+                                                        sk.get("blackboard") or []
+                                                    )
+                                                    if bb.get("key") == "max_cnt"
+                                                ),
                                                 2,
                                             )
                                         ),
                                     }
                                     for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey") in ("IceShield", "IceShield[Reborn]")
+                                    if sk.get("prefabKey")
+                                    in ("IceShield", "IceShield[Reborn]")
                                 ),
                                 None,
                             ),
                             "ice_shield_cd": next(
                                 (
-                                    float(sk.get("initCooldown", sk.get("cooldown", 35.0)) or 35.0)
+                                    float(
+                                        sk.get("initCooldown", sk.get("cooldown", 35.0))
+                                        or 35.0
+                                    )
                                     for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey") in ("IceShield", "IceShield[Reborn]")
+                                    if sk.get("prefabKey")
+                                    in ("IceShield", "IceShield[Reborn]")
                                 ),
                                 0.0,
                             ),
@@ -469,17 +724,31 @@ class StageContext:
                 t_frag = frag_end
                 w_rel = w_frag_end
                 w_spawn_end = max(w_spawn_end, w_frag_end)
-            self.wave_meta.append({
-                "pre_delay": w_pre,
-                "post_delay": w_post,
-                "max_wait": w_max_wait,
-                "spawn_end_rel_t": w_spawn_end,
-            })
+            self.wave_meta.append(
+                {
+                    "pre_delay": w_pre,
+                    "post_delay": w_post,
+                    "max_wait": w_max_wait,
+                    "spawn_end_rel_t": w_spawn_end,
+                }
+            )
         return spawns
 
 
 class OperatorInstance:
-    def __init__(self, ctx, ops_db, name, pos, direction, skill_idx, skill_usage, skill_lv, deploy_order, t_deploy):
+    def __init__(
+        self,
+        ctx,
+        ops_db,
+        name,
+        pos,
+        direction,
+        skill_idx,
+        skill_usage,
+        skill_lv,
+        deploy_order,
+        t_deploy,
+    ):
         self.ctx = ctx
         self.ops_db = ops_db
         self.name = name
@@ -555,7 +824,10 @@ class OperatorInstance:
         self.dream_sleeping = (self.x, self.y) in ctx.sleep_tiles
         self.dream_sp = 0.0
 
-        sk = next((s for s in (self.data.get("skills") or []) if s["index"] == skill_idx), None)
+        sk = next(
+            (s for s in (self.data.get("skills") or []) if s["index"] == skill_idx),
+            None,
+        )
         self.sk = sk
         suf = "lv7" if skill_lv >= 7 else "lv4"
         if sk is not None:
@@ -564,7 +836,11 @@ class OperatorInstance:
             self.dur = float(sk[f"duration_{suf}"] or 0.0)
             self.sp_type = sk["spType"]
             self.skill_type = sk["skillType"]
-            self.bb = {item["key"]: item["value"] for item in (sk[f"blackboard_{suf}"] or []) if item.get("value") is not None}
+            self.bb = {
+                item["key"]: item["value"]
+                for item in (sk[f"blackboard_{suf}"] or [])
+                if item.get("value") is not None
+            }
         else:
             self.init_sp = 0.0
             self.sp_cost = 9999.0
@@ -582,7 +858,9 @@ class OperatorInstance:
             while init_add >= self.sp_cost and self.charges < self.max_charges:
                 self.charges += 1
                 init_add -= self.sp_cost
-            self.sp = min(self.sp_cost, init_add) if self.charges < self.max_charges else 0.0
+            self.sp = (
+                min(self.sp_cost, init_add) if self.charges < self.max_charges else 0.0
+            )
 
         self.sk_active = False
         self.sk_rem = 0.0
@@ -594,7 +872,13 @@ class OperatorInstance:
         self.heal_done = 0.0
         self.sk_activations = 0
         self.base_range = ctx.get_range(name, pos, direction, ops_db=ops_db)
-        self.skill_range = ctx.get_range(name, pos, direction, ctx.get_skill_grids(name, skill_idx, ops_db=ops_db), ops_db=ops_db)
+        self.skill_range = ctx.get_range(
+            name,
+            pos,
+            direction,
+            ctx.get_skill_grids(name, skill_idx, ops_db=ops_db),
+            ops_db=ops_db,
+        )
         if name == "予愿安洁莉娜" and skill_idx == 3:
             # S3「酸橙的心事」额外将周围 8 格视作攻击范围
             for dx in (-1, 0, 1):
@@ -612,7 +896,14 @@ class OperatorInstance:
 
     def current_range(self):
         if self.sk_active:
-            if self.name in ("煌", "白面鸮", "凯尔希·思衡托", "予愿安洁莉娜", "艾雅法拉", "圣聆初雪"):
+            if self.name in (
+                "煌",
+                "白面鸮",
+                "凯尔希·思衡托",
+                "予愿安洁莉娜",
+                "艾雅法拉",
+                "圣聆初雪",
+            ):
                 return self.skill_range
             if self.name not in SPECIALIZED_OPS and self.skill_range:
                 return self.skill_range
@@ -630,7 +921,9 @@ class OperatorInstance:
     def current_block(self):
         if not self.alive or self.freeze_t > 0:
             return 0
-        if (self.name in ("桃金娘", "极境") or self.sub_prof == "bearer") and self.sk_active:
+        if (
+            self.name in ("桃金娘", "极境") or self.sub_prof == "bearer"
+        ) and self.sk_active:
             return 0
         if self.name == "予愿安洁莉娜" and self.sk_active:
             return 0
@@ -642,10 +935,19 @@ class OperatorInstance:
     def eff_atk(self, ops_alive=None):
         mul = 1.0
         if ops_alive and self.profession == "CASTER":
-            if any(o.name == "艾雅法拉" and o.alive and not o.dream_sleeping for o in ops_alive):
+            if any(
+                o.name == "艾雅法拉" and o.alive and not o.dream_sleeping
+                for o in ops_alive
+            ):
                 mul += 0.14
         if ops_alive and self.is_flying():
-            if any(o.name == "予愿安洁莉娜" and o.alive and not o.dream_sleeping and o.elite >= 2 for o in ops_alive):
+            if any(
+                o.name == "予愿安洁莉娜"
+                and o.alive
+                and not o.dream_sleeping
+                and o.elite >= 2
+                for o in ops_alive
+            ):
                 mul += 0.13
         if self.name == "塞雷娅":
             step = 0.05 if self.elite >= 2 else 0.02
@@ -691,7 +993,12 @@ class OperatorInstance:
         flat = 0.0
         if ops_alive:
             for o in ops_alive:
-                if o.name == "闪灵" and o.alive and not o.dream_sleeping and self.pos in o.base_range:
+                if (
+                    o.name == "闪灵"
+                    and o.alive
+                    and not o.dream_sleeping
+                    and self.pos in o.base_range
+                ):
                     flat += 40.0
                     break
         if self.barrier_t > 0:
@@ -752,10 +1059,18 @@ class OperatorInstance:
         if self.name not in SPECIALIZED_OPS and self.sk_active:
             aspd += float(self.bb.get("attack_speed", 0.0))
         if self.profession == "SNIPER":
-            if any(o.name == "极境" and o.alive and not o.dream_sleeping and o.sk_active for o in ops_alive):
+            if any(
+                o.name == "极境" and o.alive and not o.dream_sleeping and o.sk_active
+                for o in ops_alive
+            ):
                 aspd += 10.0
         for o in ops_alive:
-            if o.name == "丰川祥子" and o.alive and not o.dream_sleeping and self.pos in o.base_range:
+            if (
+                o.name == "丰川祥子"
+                and o.alive
+                and not o.dream_sleeping
+                and self.pos in o.base_range
+            ):
                 aspd += 12.0
                 break
         if self.cold_t > 0:
@@ -789,7 +1104,9 @@ class OperatorInstance:
             self.sk_rem = 0.0
             return
         if self.name == "蕾缪安" and self.skill_idx == 2:
-            self.ammo = int(self.bb.get("attack@trigger_time", 6)) + (1 if self.t_elapsed >= 20.0 else 0)
+            self.ammo = int(self.bb.get("attack@trigger_time", 6)) + (
+                1 if self.t_elapsed >= 20.0 else 0
+            )
             self.aim_t = 0.0
             self.aim_target = None
             self.sk_rem = 9999.0
@@ -804,7 +1121,9 @@ class OperatorInstance:
                 be["blocked_by"] = None
             self.blocked = []
         elif self.name == "予愿安洁莉娜" and self.skill_idx == 3:
-            self.ammo = int(self.bb.get("attack@trigger_time", 31 if self.skill_lv >= 7 else 30))
+            self.ammo = int(
+                self.bb.get("attack@trigger_time", 31 if self.skill_lv >= 7 else 30)
+            )
             self.sk_rem = 9999.0
             for be in self.blocked:
                 be["blocked_by"] = None
@@ -818,7 +1137,9 @@ class OperatorInstance:
         else:
             self.sk_rem = self.dur
 
-    def take_damage(self, raw_dmg, dmg_type, ops_alive, attacker=None, reflect_ranged=False):
+    def take_damage(
+        self, raw_dmg, dmg_type, ops_alive, attacker=None, reflect_ranged=False
+    ):
         if not self.alive:
             return 0.0
         if self.shields > 0:
@@ -829,7 +1150,11 @@ class OperatorInstance:
         if getattr(self, "weak_node_active", False):
             edef *= 0.5
             eres *= 0.5
-        dmg = phys_dmg(raw_dmg, edef) if dmg_type == "PHYSIC" else (arts_dmg(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
+        dmg = (
+            phys_dmg(raw_dmg, edef)
+            if dmg_type == "PHYSIC"
+            else (arts_dmg(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
+        )
         if self.name == "星熊" and self.elite >= 1 and dmg_type in ("PHYSIC", "MAGIC"):
             dmg *= 0.85
         if (
@@ -840,7 +1165,9 @@ class OperatorInstance:
             and attacker.get("motion") == "FLY"
             and dmg_type in ("PHYSIC", "MAGIC")
         ):
-            dmg *= 1.0 - float(self.bb.get("damage_resistance", 0.60 if self.skill_lv >= 7 else 0.55))
+            dmg *= 1.0 - float(
+                self.bb.get("damage_resistance", 0.60 if self.skill_lv >= 7 else 0.55)
+            )
         if self.barrier_t > 0 and self.barrier_hp > 0:
             abs_d = min(self.barrier_hp, dmg)
             self.barrier_hp -= abs_d
@@ -854,11 +1181,23 @@ class OperatorInstance:
             if self.skill_type == "AUTO" and self.sp >= self.sp_cost:
                 self.activate_skill()
 
-        if self.name == "斩业星熊" and self.skill_idx == 1 and self.sk_active and attacker is not None:
+        if (
+            self.name == "斩业星熊"
+            and self.skill_idx == 1
+            and self.sk_active
+            and attacker is not None
+        ):
             is_melee_hit = (not attacker["ranged"]) or (attacker["blocked_by"] == self)
             if is_melee_hit or reflect_ranged:
                 scale = self.bb.get("atk_scale", 1.3)
-                eres_a = attacker["res"] * (1.0 - (attacker["res_debuff_val"] if attacker["res_debuff_t"] > 0 else 0.0))
+                eres_a = attacker["res"] * (
+                    1.0
+                    - (
+                        attacker["res_debuff_val"]
+                        if attacker["res_debuff_t"] > 0
+                        else 0.0
+                    )
+                )
                 ref_dmg = arts_dmg(self.eff_atk(ops_alive) * scale, eres_a)
                 attacker["hp"] -= ref_dmg
                 self.dmg_dealt += ref_dmg
@@ -872,7 +1211,12 @@ class OperatorInstance:
             self.hp = self.max_hp
             self.sbell_self_freeze_t = 4.0
 
-        if self.name == "煌" and self.hp > 0 and self.hp < self.max_hp * 0.25 and not self.huang_revive_used:
+        if (
+            self.name == "煌"
+            and self.hp > 0
+            and self.hp < self.max_hp * 0.25
+            and not self.huang_revive_used
+        ):
             self.huang_revive_used = True
             self.hp = min(self.max_hp, self.hp + self.max_hp * 0.5)
             self.huang_lock_t = 3.0
@@ -895,11 +1239,15 @@ def _normalize_plan(plan_or_maa):
     oper_cfg = {}
     for entry in opers_raw:
         if isinstance(entry, dict):
-            oper_cfg[entry["name"]] = (entry.get("skill", 1), entry.get("skill_usage", 0))
+            oper_cfg[entry["name"]] = (
+                entry.get("skill", 1),
+                entry.get("skill_usage", 0),
+            )
         else:
             oper_cfg[entry[0]] = (entry[1], entry[2])
     actions = [
-        a for a in plan_or_maa["actions"]
+        a
+        for a in plan_or_maa["actions"]
         if a.get("type", "Deploy") in ("Deploy", "Retreat", "Skill", "SkillUsage")
     ]
     return oper_cfg, actions
@@ -958,6 +1306,7 @@ def run_sim(
                 ops_db[tname] = tentry
     if ranged_pad:
         _orig_mod = enemy_modifier
+
         def _padded_mod(e, base_info, _cm):
             if _orig_mod is not None:
                 _orig_mod(e, base_info, _cm)
@@ -969,10 +1318,16 @@ def run_sim(
                 e["skill_range_r"] = float(e["skill_range_r"]) + float(ranged_pad)
             if e.get("_bomb_r", 0.0) > 0:
                 e["_bomb_r"] = float(e["_bomb_r"]) + float(ranged_pad)
+
         eff_mod = _padded_mod
     else:
         eff_mod = enemy_modifier
-    spawns = ctx.build_spawns(cm=cm, cm_stat_mul=cm_stat_mul, prefer_right=prefer_right, enemy_modifier=eff_mod)
+    spawns = ctx.build_spawns(
+        cm=cm,
+        cm_stat_mul=cm_stat_mul,
+        prefer_right=prefer_right,
+        enemy_modifier=eff_mod,
+    )
     for _e in spawns:
         if _e.get("key") == "enemy_1070_iced" and "_bomb_cd" not in _e:
             _e["_native_bomb"] = True
@@ -984,7 +1339,9 @@ def run_sim(
         if tname not in oper_cfg:
             oper_cfg[tname] = (1, 0)
 
-    char_limit = char_limit_override if char_limit_override is not None else ctx.char_limit
+    char_limit = (
+        char_limit_override if char_limit_override is not None else ctx.char_limit
+    )
     dp = float(ctx.init_cost)
     if "德克萨斯" in oper_cfg and "德克萨斯" in ops_db:
         tx_e = int(ops_db["德克萨斯"].get("elite", 0))
@@ -1010,14 +1367,17 @@ def run_sim(
     # Predefined Originium Ice Crystals (trap_010_frosts, range x-1 Manhattan <= 2)
     frost_cd_scale = 1.0
     if cm:
-        for rn in (ctx.lv.get("runes") or []):
+        for rn in ctx.lv.get("runes") or []:
             if rn.get("key") == "char_skill_cd_mul":
-                bb_map = {b.get("key"): (b.get("value"), b.get("valueStr")) for b in (rn.get("blackboard") or [])}
+                bb_map = {
+                    b.get("key"): (b.get("value"), b.get("valueStr"))
+                    for b in (rn.get("blackboard") or [])
+                }
                 if bb_map.get("char", (None, None))[1] == "trap_010_frosts":
                     frost_cd_scale = float(bb_map.get("scale", (1.0, None))[0] or 1.0)
     frost_crystals = []
     dream_caretakers = []
-    for tk in ((ctx.lv.get("predefines") or {}).get("tokenInsts") or []):
+    for tk in (ctx.lv.get("predefines") or {}).get("tokenInsts") or []:
         ckey = (tk.get("inst") or {}).get("characterKey")
         if ckey == "trap_010_frosts" and not tk.get("hidden", False):
             pos = tk["position"]
@@ -1029,23 +1389,45 @@ def run_sim(
             pos = tk["position"]
             cx = int(pos["col"])
             cy = (ctx.rows - 1) - int(pos["row"])
-            dream_caretakers.append({
-                "x": cx, "y": cy,
-                "sleeping": (cx, cy) in ctx.sleep_tiles,
-                "dream_sp": 0.0,
-                "sp": 60.0, "sp_cost": 60.0, "dur": 10.0, "active_t": 0.0,
-            })
+            dream_caretakers.append(
+                {
+                    "x": cx,
+                    "y": cy,
+                    "sleeping": (cx, cy) in ctx.sleep_tiles,
+                    "dream_sp": 0.0,
+                    "sp": 60.0,
+                    "sp_cost": 60.0,
+                    "dur": 10.0,
+                    "active_t": 0.0,
+                }
+            )
 
     def _on_enemy_killed(e_obj, cur_alive_ops, cur_t):
         if e_obj.get("key") == "enemy_1067_snslime":
             boom_dmg = e_obj["atk"] * 2.0
             for aop in cur_alive_ops:
-                if aop.alive and math.hypot(aop.x - e_obj["x"], aop.y - e_obj["y"]) <= 1.6:
-                    aop.take_damage(boom_dmg, "PHYSIC", cur_alive_ops, attacker=None, reflect_ranged=False)
+                if (
+                    aop.alive
+                    and math.hypot(aop.x - e_obj["x"], aop.y - e_obj["y"]) <= 1.6
+                ):
+                    aop.take_damage(
+                        boom_dmg,
+                        "PHYSIC",
+                        cur_alive_ops,
+                        attacker=None,
+                        reflect_ranged=False,
+                    )
                     if aop.alive:
                         aop.apply_cold(10.0)
                     else:
-                        deaths.append((round(cur_t, 1), aop.name, e_obj["name"] + "(boom)", (round(e_obj["x"], 1), round(e_obj["y"], 1))))
+                        deaths.append(
+                            (
+                                round(cur_t, 1),
+                                aop.name,
+                                e_obj["name"] + "(boom)",
+                                (round(e_obj["x"], 1), round(e_obj["y"], 1)),
+                            )
+                        )
                         for be in aop.blocked:
                             be["blocked_by"] = None
                         aop.blocked = []
@@ -1054,10 +1436,16 @@ def run_sim(
     card_boom_locks = {}
     weak_nodes = []  # (x, y, activate_t): PRTS 弱化节点 CD 加载完成后默认由 PRTS 激活，削弱周围 8 格我方双抗
     sealed_tiles = set()  # 被「寒灾回响 / 风雪中的影子」击倒后封锁的不可部署地块
-    squad_names = [op["name"] for op in (plan_or_maa.get("opers", []) if isinstance(plan_or_maa, dict) else []) if op.get("name") in ops_db]
+    squad_names = [
+        op["name"]
+        for op in (
+            plan_or_maa.get("opers", []) if isinstance(plan_or_maa, dict) else []
+        )
+        if op.get("name") in ops_db
+    ]
 
     num_waves = len(getattr(ctx, "wave_meta", []))
-    multi_wave = (num_waves > 1)
+    multi_wave = num_waves > 1
     wave_start_t = [None] * max(1, num_waves)
     wave_start_t[0] = 0.0
     cur_wave = 0
@@ -1080,7 +1468,9 @@ def run_sim(
                 blocking_rem = any(
                     (not e["dead"] and not e["leaked"])
                     for e in spawns
-                    if e["wave_idx"] == cur_wave and not e.get("dont_block_wave", False) and e["count_in_total"]
+                    if e["wave_idx"] == cur_wave
+                    and not e.get("dont_block_wave", False)
+                    and e["count_in_total"]
                 )
                 if not blocking_rem:
                     if wave_clear_t is None:
@@ -1089,7 +1479,10 @@ def run_sim(
                         cur_wave += 1
                         wave_start_t[cur_wave] = t
                         wave_clear_t = None
-                elif wm["max_wait"] >= 0.0 and (t - spawn_done_t) >= wm["max_wait"] - 1e-9:
+                elif (
+                    wm["max_wait"] >= 0.0
+                    and (t - spawn_done_t) >= wm["max_wait"] - 1e-9
+                ):
                     cur_wave += 1
                     wave_start_t[cur_wave] = t
                     wave_clear_t = None
@@ -1098,14 +1491,16 @@ def run_sim(
             if not e["alive"] and not e["dead"] and not e["leaked"]:
                 if multi_wave:
                     ws = wave_start_t[e["wave_idx"]]
-                    ready_spawn = (ws is not None and t >= ws + e["wave_rel_t"] - 1e-9)
+                    ready_spawn = ws is not None and t >= ws + e["wave_rel_t"] - 1e-9
                 else:
-                    ready_spawn = (t >= e["t_spawn"] - 1e-9)
+                    ready_spawn = t >= e["t_spawn"] - 1e-9
                 if ready_spawn:
                     e["t_spawn"] = t
                     if e["key"] == "enemy_10082_mpweak":
                         # 弱化节点出场后经技能 CD 延迟（保守按 15s 计）若未被我方激活，则确定由 PRTS 激活
-                        weak_nodes.append((round(e["x"]), round(e["y"]), e["t_spawn"] + 15.0))
+                        weak_nodes.append(
+                            (round(e["x"]), round(e["y"]), e["t_spawn"] + 15.0)
+                        )
                         e["dead"] = True
                         continue
                     if not e["count_in_total"] and e["dmg_type"] == "NO_DAMAGE":
@@ -1124,15 +1519,23 @@ def run_sim(
                     alive_names = {o.name for o in ops if o.alive}
                     bench = [nm for nm in squad_names if nm not in alive_names]
                     if bench:
-                        top_nm = max(bench, key=lambda nm: float(ops_db[nm]["stats"]["cost"]))
-                        card_boom_locks[top_nm] = max(card_boom_locks.get(top_nm, -1.0), t + lock_dur)
+                        top_nm = max(
+                            bench, key=lambda nm: float(ops_db[nm]["stats"]["cost"])
+                        )
+                        card_boom_locks[top_nm] = max(
+                            card_boom_locks.get(top_nm, -1.0), t + lock_dur
+                        )
 
         if ctx.cost_inc_time > 0 and t >= cost_lock_until - 1e-9:
             dp = min(99.0, dp + dt / ctx.cost_inc_time)
 
         # 更新「寒灾回响 / 风雪中的影子」死亡封锁脚下地块
         for e in spawns:
-            if e["dead"] and not e.get("sealed_done") and e["key"] in ("enemy_10076_mpgrou", "enemy_10076_mpgrou_2"):
+            if (
+                e["dead"]
+                and not e.get("sealed_done")
+                and e["key"] in ("enemy_10076_mpgrou", "enemy_10076_mpgrou_2")
+            ):
                 e["sealed_done"] = True
                 sealed_tiles.add((round(e["x"]), round(e["y"])))
 
@@ -1156,24 +1559,44 @@ def run_sim(
             if atype == "Deploy":
                 nm = a["name"]
                 base_cost = float(ops_db[nm]["stats"]["cost"])
-                if ops_db[nm]["profession"] == "SNIPER" and any(o.name == "极境" and o.alive for o in ops):
+                if ops_db[nm]["profession"] == "SNIPER" and any(
+                    o.name == "极境" and o.alive for o in ops
+                ):
                     base_cost -= 1.0
                 if t < card_boom_locks.get(nm, -1.0) - 1e-9:
                     cond_ok = False
                 if tuple(a["location"]) in sealed_tiles:
                     cond_ok = False
-                if dp < base_cost - 1e-9 or (not ops_db[nm].get("instant_consume", False) and sum(1 for o in ops if o.alive) >= char_limit):
+                if dp < base_cost - 1e-9 or (
+                    not ops_db[nm].get("instant_consume", False)
+                    and sum(1 for o in ops if o.alive) >= char_limit
+                ):
                     cond_ok = False
             elif atype == "Skill":
                 nm = a.get("name")
                 loc = tuple(a["location"]) if a.get("location") is not None else None
-                tgt_o = next((o for o in ops if o.name == nm and o.alive), None) if nm else None
+                tgt_o = (
+                    next((o for o in ops if o.name == nm and o.alive), None)
+                    if nm
+                    else None
+                )
                 if tgt_o:
-                    if tgt_o.dream_sleeping or tgt_o.sk_active or tgt_o.sp < tgt_o.sp_cost - 1e-9:
+                    if (
+                        tgt_o.dream_sleeping
+                        or tgt_o.sk_active
+                        or tgt_o.sp < tgt_o.sp_cost - 1e-9
+                    ):
                         cond_ok = False
                 elif loc is not None:
-                    tgt_c = next((c for c in dream_caretakers if (c["x"], c["y"]) == loc), None)
-                    if not tgt_c or tgt_c["sleeping"] or tgt_c["active_t"] > 0 or tgt_c["sp"] < tgt_c["sp_cost"] - 1e-9:
+                    tgt_c = next(
+                        (c for c in dream_caretakers if (c["x"], c["y"]) == loc), None
+                    )
+                    if (
+                        not tgt_c
+                        or tgt_c["sleeping"]
+                        or tgt_c["active_t"] > 0
+                        or tgt_c["sp"] < tgt_c["sp_cost"] - 1e-9
+                    ):
                         cond_ok = False
                 else:
                     cond_ok = False
@@ -1184,12 +1607,25 @@ def run_sim(
                     if atype == "Deploy":
                         nm = a["name"]
                         base_cost = float(ops_db[nm]["stats"]["cost"])
-                        if ops_db[nm]["profession"] == "SNIPER" and any(o.name == "极境" and o.alive for o in ops):
+                        if ops_db[nm]["profession"] == "SNIPER" and any(
+                            o.name == "极境" and o.alive for o in ops
+                        ):
                             base_cost -= 1.0
                         dp -= base_cost
                         deploy_counter += 1
                         sk_i, sk_u = oper_cfg[nm]
-                        op = OperatorInstance(ctx, ops_db, nm, a["location"], a["direction"], sk_i, sk_u, skill_lv, deploy_counter, t)
+                        op = OperatorInstance(
+                            ctx,
+                            ops_db,
+                            nm,
+                            a["location"],
+                            a["direction"],
+                            sk_i,
+                            sk_u,
+                            skill_lv,
+                            deploy_counter,
+                            t,
+                        )
                         ops.append(op)
                         # Myrrh deploy talent: global heal 110% ATK (only if awake)
                         if nm == "末药" and not op.dream_sleeping:
@@ -1197,7 +1633,12 @@ def run_sim(
                             for ally in ops:
                                 if ally.alive:
                                     _heal_ally(op, ally, gh)
-                        action_log.append((round(t, 1), f"Deploy {nm}@{tuple(a['location'])} {a['direction']} (dp->{dp:.1f})"))
+                        action_log.append(
+                            (
+                                round(t, 1),
+                                f"Deploy {nm}@{tuple(a['location'])} {a['direction']} (dp->{dp:.1f})",
+                            )
+                        )
                     elif atype == "Retreat":
                         nm = a["name"]
                         for o in ops:
@@ -1209,21 +1650,43 @@ def run_sim(
                                 o.blocked = []
                                 refund = math.floor(o.cost * 0.5)
                                 dp = min(99.0, dp + refund)
-                                action_log.append((round(t, 1), f"Retreat {nm} (+{refund} dp->{dp:.1f})"))
+                                action_log.append(
+                                    (
+                                        round(t, 1),
+                                        f"Retreat {nm} (+{refund} dp->{dp:.1f})",
+                                    )
+                                )
                                 break
                     elif atype == "Skill":
                         nm = a.get("name")
-                        loc = tuple(a["location"]) if a.get("location") is not None else None
-                        tgt_o = next((o for o in ops if o.name == nm and o.alive), None) if nm else None
+                        loc = (
+                            tuple(a["location"])
+                            if a.get("location") is not None
+                            else None
+                        )
+                        tgt_o = (
+                            next((o for o in ops if o.name == nm and o.alive), None)
+                            if nm
+                            else None
+                        )
                         if tgt_o:
                             tgt_o.activate_skill()
                             action_log.append((round(t, 1), f"Skill {nm}"))
                         elif loc is not None:
-                            tgt_c = next((c for c in dream_caretakers if (c["x"], c["y"]) == loc), None)
+                            tgt_c = next(
+                                (
+                                    c
+                                    for c in dream_caretakers
+                                    if (c["x"], c["y"]) == loc
+                                ),
+                                None,
+                            )
                             if tgt_c:
                                 tgt_c["sp"] = 0.0
                                 tgt_c["active_t"] = tgt_c["dur"]
-                                action_log.append((round(t, 1), f"Skill trap_237_hlnpcb@{loc}"))
+                                action_log.append(
+                                    (round(t, 1), f"Skill trap_237_hlnpcb@{loc}")
+                                )
                     elif atype == "SkillUsage":
                         nm = a.get("name")
                         new_u = a.get("skill_usage", 0)
@@ -1274,14 +1737,29 @@ def run_sim(
             if kal.name == "凯尔希·思衡托" and not kal.dream_sleeping:
                 kr = kal.current_range()
                 for ally in alive_ops:
-                    if ally is not kal and ally.pos in kr and not ally.kalts2_hot_applied:
+                    if (
+                        ally is not kal
+                        and ally.pos in kr
+                        and not ally.kalts2_hot_applied
+                    ):
                         ally.kalts2_hot_applied = True
                         ally.shields += 1
                         ally.kalts2_hot_t = 30.0
-                        ally.kalts2_hot_rate = 100.0 if ally.name in RHODES_ISLAND_OPS else 50.0
+                        ally.kalts2_hot_rate = (
+                            100.0 if ally.name in RHODES_ISLAND_OPS else 50.0
+                        )
 
-        sp_aura = 0.3 if any(o.name == "白面鸮" and o.alive and not o.dream_sleeping for o in alive_ops) else 0.0
-        active_enemies = [e for e in spawns if e["alive"] and not e["dead"] and not e["leaked"]]
+        sp_aura = (
+            0.3
+            if any(
+                o.name == "白面鸮" and o.alive and not o.dream_sleeping
+                for o in alive_ops
+            )
+            else 0.0
+        )
+        active_enemies = [
+            e for e in spawns if e["alive"] and not e["dead"] and not e["leaked"]
+        ]
         visible_enemies = [e for e in active_enemies if not e["hidden"]]
 
         # Update operators & SP
@@ -1308,7 +1786,11 @@ def run_sim(
 
             # Ash deploy / S2 flashbang (AoE stun: 4s at E2, 3s at E1)
             if o.name == "灰烬" and (not o.flash_used or o.flash_pending):
-                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in o.current_range()]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if (int(round(e["x"])), int(round(e["y"]))) in o.current_range()
+                ]
                 if in_r:
                     o.flash_used = True
                     o.flash_pending = False
@@ -1325,23 +1807,40 @@ def run_sim(
                     snow_timer -= 5.5
                     for tile_pt in o.base_range:
                         if tile_pt in ctx.walkable:
-                            snow_layers[tile_pt] = min(5, snow_layers.get(tile_pt, 0) + 1)
+                            snow_layers[tile_pt] = min(
+                                5, snow_layers.get(tile_pt, 0) + 1
+                            )
 
             if o.sk_active:
                 if o.chant > 0:
                     o.chant = max(0.0, o.chant - dt)
-                    if o.name == "予愿安洁莉娜" and o.skill_idx == 2 and o.chant <= 1e-9 and not o.lev_applied:
+                    if (
+                        o.name == "予愿安洁莉娜"
+                        and o.skill_idx == 2
+                        and o.chant <= 1e-9
+                        and not o.lev_applied
+                    ):
                         o.lev_applied = True
-                        lev_d = o.bb.get("buff_duration_levitate", 12.0 if o.skill_lv >= 7 else 10.0)
+                        lev_d = o.bb.get(
+                            "buff_duration_levitate", 12.0 if o.skill_lv >= 7 else 10.0
+                        )
                         for e2 in visible_enemies:
-                            if e2["motion"] == "WALK" and (int(round(e2["x"])), int(round(e2["y"]))) in o.skill_range:
+                            if (
+                                e2["motion"] == "WALK"
+                                and (int(round(e2["x"])), int(round(e2["y"])))
+                                in o.skill_range
+                            ):
                                 eff_d = lev_d * 0.5 if e2["mass"] >= 4 else lev_d
                                 e2["levitate_t"] = max(e2["levitate_t"], eff_d)
                                 if e2["blocked_by"]:
                                     if e2 in e2["blocked_by"].blocked:
                                         e2["blocked_by"].blocked.remove(e2)
                                     e2["blocked_by"] = None
-                if (o.name in ("桃金娘", "极境") and o.skill_idx == 1) or (o.name not in SPECIALIZED_OPS and o.sub_prof == "bearer" and o.dur > 0):
+                if (o.name in ("桃金娘", "极境") and o.skill_idx == 1) or (
+                    o.name not in SPECIALIZED_OPS
+                    and o.sub_prof == "bearer"
+                    and o.dur > 0
+                ):
                     dp = min(99.0, dp + (o.bb.get("value", 14.0) / o.dur) * dt)
                 if o.dur > 0:
                     o.sk_rem -= dt
@@ -1363,19 +1862,40 @@ def run_sim(
                                 dp = min(99.0, dp + o.bb.get("cost", 9.0))
                                 o.sp = 0.0
                                 o.sk_activations += 1
-                            elif o.name not in SPECIALIZED_OPS and o.profession == "PIONEER" and o.dur == 0 and o.bb.get("cost", 0) > 0 and (o.skill_type == "AUTO" or o.skill_usage == 1):
+                            elif (
+                                o.name not in SPECIALIZED_OPS
+                                and o.profession == "PIONEER"
+                                and o.dur == 0
+                                and o.bb.get("cost", 0) > 0
+                                and (o.skill_type == "AUTO" or o.skill_usage == 1)
+                            ):
                                 dp = min(99.0, dp + float(o.bb.get("cost", 0.0)))
                                 o.sp = 0.0
                                 o.sk_activations += 1
-                            elif o.name not in SPECIALIZED_OPS and o.dur == 0 and o.bb.get("hp_ratio", 0) > 0 and (o.skill_type == "AUTO" or o.skill_usage == 1):
-                                o.hp = min(o.max_hp, o.hp + o.max_hp * float(o.bb["hp_ratio"]))
+                            elif (
+                                o.name not in SPECIALIZED_OPS
+                                and o.dur == 0
+                                and o.bb.get("hp_ratio", 0) > 0
+                                and (o.skill_type == "AUTO" or o.skill_usage == 1)
+                            ):
+                                o.hp = min(
+                                    o.max_hp, o.hp + o.max_hp * float(o.bb["hp_ratio"])
+                                )
                                 o.sp = 0.0
                                 o.sk_activations += 1
-                            elif o.skill_type == "AUTO" and o.name not in ("塞雷娅", "艾雅法拉", "末药", "闪灵") and not (o.name not in SPECIALIZED_OPS and o.dur == 0):
+                            elif (
+                                o.skill_type == "AUTO"
+                                and o.name not in ("塞雷娅", "艾雅法拉", "末药", "闪灵")
+                                and not (o.name not in SPECIALIZED_OPS and o.dur == 0)
+                            ):
                                 o.activate_skill()
                             elif o.skill_type == "MANUAL" and o.skill_usage == 1:
-                                in_daemon = (act_idx >= len(actions))
-                                if (not strict_daemon_manual) or in_daemon or o.profession == "PIONEER":
+                                in_daemon = act_idx >= len(actions)
+                                if (
+                                    (not strict_daemon_manual)
+                                    or in_daemon
+                                    or o.profession == "PIONEER"
+                                ):
                                     o.blind_delay += dt
                                     if o.blind_delay >= click_delay - 1e-9:
                                         o.blind_delay = 0.0
@@ -1385,7 +1905,11 @@ def run_sim(
 
             # Saria S2 auto AoE heal
             if o.name == "塞雷娅" and o.skill_idx == 2 and o.sp >= o.sp_cost - 1e-9:
-                injured = [a for a in alive_ops if a.pos in o.skill_range and a.hp < a.max_hp - 1e-6]
+                injured = [
+                    a
+                    for a in alive_ops
+                    if a.pos in o.skill_range and a.hp < a.max_hp - 1e-6
+                ]
                 if injured:
                     amt = o.eff_atk(alive_ops) * o.bb.get("heal_scale", 1.1)
                     for a in injured:
@@ -1399,7 +1923,14 @@ def run_sim(
         for e in active_enemies:
             if e["invincible_t"] > 0:
                 e["invincible_t"] = max(0.0, e["invincible_t"] - dt)
-            for k in ("res_debuff_t", "cold_t", "freeze_t", "sluggish_t", "stun_t", "levitate_t"):
+            for k in (
+                "res_debuff_t",
+                "cold_t",
+                "freeze_t",
+                "sluggish_t",
+                "stun_t",
+                "levitate_t",
+            ):
                 if e[k] > 0:
                     e[k] = max(0.0, e[k] - dt)
             if not e["hidden"]:
@@ -1409,35 +1940,76 @@ def run_sim(
                     e["hp"] = min(e["max_hp"], e["hp"] + e["regen"] * dt)
 
                 cur_tile = (int(round(e["x"])), int(round(e["y"])))
-                if e["motion"] == "WALK" and e["levitate_t"] <= 0 and e["invincible_t"] <= 0:
+                if (
+                    e["motion"] == "WALK"
+                    and e["levitate_t"] <= 0
+                    and e["invincible_t"] <= 0
+                ):
                     layers = snow_layers.get(cur_tile, 0)
                     if cur_tile != e["last_snow_tile"]:
-                        if e["last_snow_tile"] is not None and snow_layers.get(e["last_snow_tile"], 0) > 0:
+                        if (
+                            e["last_snow_tile"] is not None
+                            and snow_layers.get(e["last_snow_tile"], 0) > 0
+                        ):
                             snow_layers[e["last_snow_tile"]] = 0
-                            sbell_on = next((o for o in alive_ops if o.name == "圣聆初雪" and o.sk_active), None)
+                            sbell_on = next(
+                                (
+                                    o
+                                    for o in alive_ops
+                                    if o.name == "圣聆初雪" and o.sk_active
+                                ),
+                                None,
+                            )
                             if sbell_on:
                                 if e["cold_t"] > 0:
                                     e["freeze_t"] = max(e["freeze_t"], 2.0)
                                 e["cold_t"] = max(e["cold_t"], 5.0)
                         e["last_snow_tile"] = cur_tile
                         if layers > 0:
-                            sbell = next((o for o in alive_ops if o.name == "圣聆初雪"), None)
+                            sbell = next(
+                                (o for o in alive_ops if o.name == "圣聆初雪"), None
+                            )
                             if sbell:
-                                eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                                eres = e["res"] * (
+                                    1.0
+                                    - (
+                                        e["res_debuff_val"]
+                                        if e["res_debuff_t"] > 0
+                                        else 0.0
+                                    )
+                                )
                                 sd = arts_dmg(sbell.eff_atk(alive_ops) * 0.75, eres)
                                 e["hp"] -= sd
                                 sbell.dmg_dealt += sd
                     if layers > 0:
-                        sbell = next((o for o in alive_ops if o.name == "圣聆初雪" and o.sk_active), None)
+                        sbell = next(
+                            (
+                                o
+                                for o in alive_ops
+                                if o.name == "圣聆初雪" and o.sk_active
+                            ),
+                            None,
+                        )
                         if sbell:
-                            eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                            eres = e["res"] * (
+                                1.0
+                                - (
+                                    e["res_debuff_val"]
+                                    if e["res_debuff_t"] > 0
+                                    else 0.0
+                                )
+                            )
                             sd = arts_dmg(sbell.eff_atk(alive_ops) * 0.20 * dt, eres)
                             e["hp"] -= sd
                             sbell.dmg_dealt += sd
 
                 if e["levelType"] in ("ELITE", "BOSS") and not e["wanted"]:
                     for o in alive_ops:
-                        if o.name in ("蕾缪安", "能天使") and not o.dream_sleeping and cur_tile in o.current_range():
+                        if (
+                            o.name in ("蕾缪安", "能天使")
+                            and not o.dream_sleeping
+                            and cur_tile in o.current_range()
+                        ):
                             e["wanted_t"] += dt
                             if e["wanted_t"] >= 8.0:
                                 e["wanted"] = True
@@ -1458,20 +2030,41 @@ def run_sim(
 
             if e["blocked_by"] is not None:
                 bop = e["blocked_by"]
-                if (not bop.alive) or (bop.current_block() < len(bop.blocked)) or e["levitate_t"] > 0 or e["hidden"]:
+                if (
+                    (not bop.alive)
+                    or (bop.current_block() < len(bop.blocked))
+                    or e["levitate_t"] > 0
+                    or e["hidden"]
+                ):
                     if e in bop.blocked:
                         bop.blocked.remove(e)
                     e["blocked_by"] = None
 
-            if not e["hidden"] and not e["unblockable"] and e["blocked_by"] is None and e["motion"] == "WALK" and e["levitate_t"] <= 0:
+            if (
+                not e["hidden"]
+                and not e["unblockable"]
+                and e["blocked_by"] is None
+                and e["motion"] == "WALK"
+                and e["levitate_t"] <= 0
+            ):
                 for o in alive_ops:
-                    if not o.dream_sleeping and o.position == "MELEE" and len(o.blocked) < o.current_block():
+                    if (
+                        not o.dream_sleeping
+                        and o.position == "MELEE"
+                        and len(o.blocked) < o.current_block()
+                    ):
                         if math.hypot(e["x"] - o.x, e["y"] - o.y) <= 0.45:
                             e["blocked_by"] = o
                             o.blocked.append(e)
                             break
 
-            if e["blocked_by"] is None and e["stun_t"] <= 0 and e["freeze_t"] <= 0 and e["levitate_t"] <= 0 and e.get("beam_t", 0.0) <= 0:
+            if (
+                e["blocked_by"] is None
+                and e["stun_t"] <= 0
+                and e["freeze_t"] <= 0
+                and e["levitate_t"] <= 0
+                and e.get("beam_t", 0.0) <= 0
+            ):
                 spd_mul = 1.0
                 if not e["hidden"] and e["motion"] == "WALK":
                     cur_tile = (int(round(e["x"])), int(round(e["y"])))
@@ -1481,8 +2074,16 @@ def run_sim(
                 elif not e["hidden"] and e["motion"] == "FLY":
                     cur_tile = (int(round(e["x"])), int(round(e["y"])))
                     for aop in alive_ops:
-                        if aop.name == "予愿安洁莉娜" and aop.skill_idx == 3 and aop.sk_active and not aop.dream_sleeping and cur_tile in aop.current_range():
-                            spd_mul *= max(0.1, 1.0 + float(aop.bb.get("move_speed", -0.4)))
+                        if (
+                            aop.name == "予愿安洁莉娜"
+                            and aop.skill_idx == 3
+                            and aop.sk_active
+                            and not aop.dream_sleeping
+                            and cur_tile in aop.current_range()
+                        ):
+                            spd_mul *= max(
+                                0.1, 1.0 + float(aop.bb.get("move_speed", -0.4))
+                            )
                             break
                 if e["sluggish_t"] > 0:
                     spd_mul *= 0.2
@@ -1529,7 +2130,9 @@ def run_sim(
                     e["alive"] = False
                     leaks += 1
                     life -= e["lp"]
-                    leaked_list.append((round(t, 1), e["name"], e["end"], round(e["hp"], 1)))
+                    leaked_list.append(
+                        (round(t, 1), e["name"], e["end"], round(e["hp"], 1))
+                    )
 
         # Active Originium (tile_infection): buff ground enemies passing over it
         if ctx.infection_tiles:
@@ -1539,7 +2142,11 @@ def run_sim(
                 if e.get("motion") != "FLY" and not e.get("_tile_infected"):
                     ex, ey = round(e["x"]), round(e["y"])
                     inf = ctx.infection_tiles.get((ex, ey))
-                    if inf is not None and abs(e["x"] - ex) <= 0.5 and abs(e["y"] - ey) <= 0.5:
+                    if (
+                        inf is not None
+                        and abs(e["x"] - ex) <= 0.5
+                        and abs(e["y"] - ey) <= 0.5
+                    ):
                         e["_tile_infected"] = True
                         e["atk"] = e["atk"] * (1.0 + inf["atk"])
                         e["bat"] = e["bat"] / (1.0 + inf["attack_speed"] / 100.0)
@@ -1547,17 +2154,19 @@ def run_sim(
 
         if tick_hook is not None:
             pre_dead = sum(1 for e in spawns if e["dead"])
-            hook_state.update({
-                "t": t,
-                "dt": dt,
-                "ctx": ctx,
-                "spawns": spawns,
-                "ops": ops,
-                "alive_ops": [o for o in ops if o.alive],
-                "deaths": deaths,
-                "kills": kills,
-                "leaks": leaks,
-            })
+            hook_state.update(
+                {
+                    "t": t,
+                    "dt": dt,
+                    "ctx": ctx,
+                    "spawns": spawns,
+                    "ops": ops,
+                    "alive_ops": [o for o in ops if o.alive],
+                    "deaths": deaths,
+                    "kills": kills,
+                    "leaks": leaks,
+                }
+            )
             tick_hook(hook_state)
             post_dead = sum(1 for e in spawns if e["dead"])
             if post_dead > pre_dead:
@@ -1573,8 +2182,13 @@ def run_sim(
                 o.retreated = True
 
         visible_enemies = [
-            e for e in spawns
-            if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"] and e["invincible_t"] <= 0
+            e
+            for e in spawns
+            if e["alive"]
+            and not e["hidden"]
+            and not e["dead"]
+            and not e["leaked"]
+            and e["invincible_t"] <= 0
         ]
         alive_ops = [o for o in ops if o.alive]
 
@@ -1584,7 +2198,10 @@ def run_sim(
                 if t >= fc["next_t"] - 1e-9:
                     fc["next_t"] += fc["cd"]
                     for aop in alive_ops:
-                        if aop.alive and abs(aop.x - fc["x"]) + abs(aop.y - fc["y"]) <= 2:
+                        if (
+                            aop.alive
+                            and abs(aop.x - fc["x"]) + abs(aop.y - fc["y"]) <= 2
+                        ):
                             aop.apply_cold(10.0)
 
         # Dynamic tile-destruction skills (e.g. FrostNova IceShield):
@@ -1597,8 +2214,10 @@ def run_sim(
             if e["ice_shield_cd"] <= 1e-9:
                 e["ice_shield_cd"] = cfg["cd"]
                 victims = [
-                    aop for aop in alive_ops
-                    if aop.alive and max(abs(aop.x - e["x"]), abs(aop.y - e["y"])) <= 2.5
+                    aop
+                    for aop in alive_ops
+                    if aop.alive
+                    and max(abs(aop.x - e["x"]), abs(aop.y - e["y"])) <= 2.5
                 ]
                 for aop in victims[: cfg["max_cnt"]]:
                     aop.hp = 0.0
@@ -1606,7 +2225,14 @@ def run_sim(
                     for be in spawns:
                         if be["blocked_by"] is aop:
                             be["blocked_by"] = None
-                    deaths.append((round(t, 1), aop.name, f"{e['name']}(掀地板)", (round(e["x"], 1), round(e["y"], 1))))
+                    deaths.append(
+                        (
+                            round(t, 1),
+                            aop.name,
+                            f"{e['name']}(掀地板)",
+                            (round(e["x"], 1), round(e["y"], 1)),
+                        )
+                    )
                 if victims:
                     alive_ops = [o for o in ops if o.alive]
 
@@ -1621,7 +2247,12 @@ def run_sim(
         for o in alive_ops:
             if o.profession == "TOKEN":
                 continue
-            if o.dream_sleeping or o.sbell_self_freeze_t > 0 or o.freeze_t > 0 or o.chant > 0:
+            if (
+                o.dream_sleeping
+                or o.sbell_self_freeze_t > 0
+                or o.freeze_t > 0
+                or o.chant > 0
+            ):
                 continue
             if o.name in ("桃金娘", "极境") and o.sk_active:
                 continue
@@ -1634,7 +2265,12 @@ def run_sim(
             interval = o.eff_bat() / (o.eff_aspd(alive_ops) / 100.0)
 
             # Lemuen S2 aiming tick (runs even while atk_cd <= 0)
-            if o.name == "蕾缪安" and o.skill_idx == 2 and o.sk_active and o.atk_cd <= 1e-9:
+            if (
+                o.name == "蕾缪安"
+                and o.skill_idx == 2
+                and o.sk_active
+                and o.atk_cd <= 1e-9
+            ):
                 wanted_list = [e for e in visible_enemies if e["wanted"]]
                 if wanted_list:
                     if o.aim_target not in wanted_list:
@@ -1646,7 +2282,9 @@ def run_sim(
                     s1 = o.bb.get("attack@fin_atk_scale", 3.9)
                     cur_scale = s0 + (s1 - s0) * min(1.0, o.aim_t / max_aim)
                     pred_atk = atk_val * cur_scale
-                    if o.aim_t >= max_aim - 1e-9 or pred_atk >= (o.aim_target["hp"] + o.aim_target["def"]):
+                    if o.aim_t >= max_aim - 1e-9 or pred_atk >= (
+                        o.aim_target["hp"] + o.aim_target["def"]
+                    ):
                         d = phys_dmg(pred_atk, o.aim_target["def"]) * 1.15
                         o.aim_target["hp"] -= d
                         o.dmg_dealt += d
@@ -1663,13 +2301,21 @@ def run_sim(
 
             if o.profession == "MEDIC":
                 if o.name == "凯尔希·思衡托" and o.skill_idx == 2 and o.sk_active:
-                    in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                    in_r = [
+                        e
+                        for e in visible_enemies
+                        if (int(round(e["x"])), int(round(e["y"]))) in rng
+                    ]
                     if in_r:
                         tgt = min(in_r, key=lambda x: x["rem_dist"])
                         tdmg = atk_val * o.bb.get("attack@atk_scale", 3.5)
                         theal = atk_val * o.bb.get("attack@heal_scale", 1.7)
                         for e2 in visible_enemies:
-                            if (e2 is tgt) or (not strict_kalts2_no_splash and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.25):
+                            if (e2 is tgt) or (
+                                not strict_kalts2_no_splash
+                                and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
+                                <= 1.25
+                            ):
                                 e2["hp"] -= tdmg
                                 e2["sluggish_t"] = max(e2["sluggish_t"], 5.0)
                                 o.dmg_dealt += tdmg
@@ -1708,11 +2354,18 @@ def run_sim(
                 continue
 
             if o.name == "圣聆初雪":
-                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
                 if in_r:
                     scale = o.bb.get("attack@atk_scale_s2", 3.5)
                     for e in in_r:
-                        eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                        eres = e["res"] * (
+                            1.0
+                            - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0)
+                        )
                         d = arts_dmg(atk_val * scale, eres)
                         e["hp"] -= d
                         o.dmg_dealt += d
@@ -1720,13 +2373,24 @@ def run_sim(
                 continue
 
             if o.name == "予愿安洁莉娜":
-                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
                 if o.skill_idx == 2 and o.sk_active:
                     if in_r:
                         in_r.sort(key=lambda x: x["rem_dist"])
                         max_t_cnt = int(o.bb.get("attack@max_target", 5))
                         for e in in_r[:max_t_cnt]:
-                            eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                            eres = e["res"] * (
+                                1.0
+                                - (
+                                    e["res_debuff_val"]
+                                    if e["res_debuff_t"] > 0
+                                    else 0.0
+                                )
+                            )
                             ex = 0.35 if e["mass"] <= 3 else 0.25
                             d = arts_dmg(atk_val, eres) + arts_dmg(atk_val * ex, eres)
                             e["hp"] -= d
@@ -1739,14 +2403,29 @@ def run_sim(
                         max_tot = int(o.bb.get("attack@max_target", 4))
                         chosen = list(in_r[:max_base])
                         if len(chosen) < max_tot:
-                            extra_fly = [e for e in in_r[max_base:] if e["motion"] == "FLY"]
+                            extra_fly = [
+                                e for e in in_r[max_base:] if e["motion"] == "FLY"
+                            ]
                             if extra_fly:
                                 chosen.append(extra_fly[0])
-                        scale = float(o.bb.get("attack@atk_scale", 3.05 if o.skill_lv >= 7 else 2.75))
+                        scale = float(
+                            o.bb.get(
+                                "attack@atk_scale", 3.05 if o.skill_lv >= 7 else 2.75
+                            )
+                        )
                         for e in chosen:
-                            eres = e["res"] * (1.0 - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0))
+                            eres = e["res"] * (
+                                1.0
+                                - (
+                                    e["res_debuff_val"]
+                                    if e["res_debuff_t"] > 0
+                                    else 0.0
+                                )
+                            )
                             ex = 0.35 if e["mass"] <= 3 else 0.25
-                            d = phys_dmg(atk_val * scale, e["def"]) + arts_dmg(atk_val * ex, eres)
+                            d = phys_dmg(atk_val * scale, e["def"]) + arts_dmg(
+                                atk_val * ex, eres
+                            )
                             e["hp"] -= d
                             o.dmg_dealt += d
                         o.atk_cd = interval
@@ -1754,10 +2433,27 @@ def run_sim(
                         if o.ammo <= 0:
                             o.sk_active = False
                 else:
-                    cands = [e for e in in_r if e["motion"] == "WALK" and e["levitate_t"] <= 0]
-                    tgt = o.blocked[0] if o.blocked else (min(cands, key=lambda x: x["rem_dist"]) if cands else None)
+                    cands = [
+                        e
+                        for e in in_r
+                        if e["motion"] == "WALK" and e["levitate_t"] <= 0
+                    ]
+                    tgt = (
+                        o.blocked[0]
+                        if o.blocked
+                        else (
+                            min(cands, key=lambda x: x["rem_dist"]) if cands else None
+                        )
+                    )
                     if tgt:
-                        eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                        eres = tgt["res"] * (
+                            1.0
+                            - (
+                                tgt["res_debuff_val"]
+                                if tgt["res_debuff_t"] > 0
+                                else 0.0
+                            )
+                        )
                         ex = 0.35 if tgt["mass"] <= 3 else 0.25
                         d = phys_dmg(atk_val, tgt["def"]) + arts_dmg(atk_val * ex, eres)
                         tgt["hp"] -= d
@@ -1766,7 +2462,11 @@ def run_sim(
                 continue
 
             if o.name == "蕾缪安":
-                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng or e["wanted"]]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if (int(round(e["x"])), int(round(e["y"]))) in rng or e["wanted"]
+                ]
                 if in_r:
                     tgt = min(in_r, key=lambda x: (x["def"], x["rem_dist"]))
                     d = phys_dmg(atk_val, tgt["def"]) * (1.15 if tgt["wanted"] else 1.0)
@@ -1780,12 +2480,23 @@ def run_sim(
                 continue
 
             if o.name == "艾雅法拉":
-                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
                 if in_r:
                     if o.skill_idx == 3 and o.sk_active:
                         in_r.sort(key=lambda x: x["rem_dist"])
-                        for e2 in in_r[:int(o.bb.get("attack@max_target", 5))]:
-                            eres = e2["res"] * (1.0 - (e2["res_debuff_val"] if e2["res_debuff_t"] > 0 else 0.0))
+                        for e2 in in_r[: int(o.bb.get("attack@max_target", 5))]:
+                            eres = e2["res"] * (
+                                1.0
+                                - (
+                                    e2["res_debuff_val"]
+                                    if e2["res_debuff_t"] > 0
+                                    else 0.0
+                                )
+                            )
                             d = arts_dmg(atk_val, eres)
                             e2["hp"] -= d
                             o.dmg_dealt += d
@@ -1798,19 +2509,39 @@ def run_sim(
                             r_deb = abs(o.bb.get("magic_resistance", -0.2))
                             for e2 in visible_enemies:
                                 if e2 is tgt:
-                                    e2["res_debuff_val"] = max(e2["res_debuff_val"], r_deb)
+                                    e2["res_debuff_val"] = max(
+                                        e2["res_debuff_val"], r_deb
+                                    )
                                     e2["res_debuff_t"] = 6.0
-                                    d = arts_dmg(atk_val * s_main, e2["res"] * (1.0 - e2["res_debuff_val"]))
+                                    d = arts_dmg(
+                                        atk_val * s_main,
+                                        e2["res"] * (1.0 - e2["res_debuff_val"]),
+                                    )
                                     e2["hp"] -= d
                                     o.dmg_dealt += d
-                                elif math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.25:
-                                    e2["res_debuff_val"] = max(e2["res_debuff_val"], r_deb)
+                                elif (
+                                    math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
+                                    <= 1.25
+                                ):
+                                    e2["res_debuff_val"] = max(
+                                        e2["res_debuff_val"], r_deb
+                                    )
                                     e2["res_debuff_t"] = 6.0
-                                    d = arts_dmg(atk_val * s_spl, e2["res"] * (1.0 - e2["res_debuff_val"]))
+                                    d = arts_dmg(
+                                        atk_val * s_spl,
+                                        e2["res"] * (1.0 - e2["res_debuff_val"]),
+                                    )
                                     e2["hp"] -= d
                                     o.dmg_dealt += d
                         else:
-                            eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                            eres = tgt["res"] * (
+                                1.0
+                                - (
+                                    tgt["res_debuff_val"]
+                                    if tgt["res_debuff_t"] > 0
+                                    else 0.0
+                                )
+                            )
                             d = arts_dmg(atk_val, eres)
                             tgt["hp"] -= d
                             o.dmg_dealt += d
@@ -1818,11 +2549,27 @@ def run_sim(
                 continue
 
             if o.name == "灰烬":
-                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
                 if in_r:
-                    tgt = min(in_r, key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]))
+                    tgt = min(
+                        in_r,
+                        key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]),
+                    )
                     if o.skill_idx == 2 and o.sk_active:
-                        sc = float(o.bb.get("ash_s_2[atk_scale].atk_scale", 2.1 if o.skill_lv >= 7 else 1.8)) if tgt["stun_t"] > 0 else 1.0
+                        sc = (
+                            float(
+                                o.bb.get(
+                                    "ash_s_2[atk_scale].atk_scale",
+                                    2.1 if o.skill_lv >= 7 else 1.8,
+                                )
+                            )
+                            if tgt["stun_t"] > 0
+                            else 1.0
+                        )
                         d = phys_dmg(atk_val * sc, tgt["def"])
                         tgt["hp"] -= d
                         o.dmg_dealt += d
@@ -1839,9 +2586,16 @@ def run_sim(
                 continue
 
             if o.name == "能天使":
-                in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
                 if in_r:
-                    tgt = min(in_r, key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]))
+                    tgt = min(
+                        in_r,
+                        key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]),
+                    )
                     if o.skill_idx == 2 and o.sk_active:
                         sc = o.bb.get("attack@atk_scale", 1.1)
                         d = 4 * phys_dmg(atk_val * sc, tgt["def"])
@@ -1853,15 +2607,27 @@ def run_sim(
                 continue
 
             if o.name == "迷迭香":
-                in_r = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if e["motion"] == "WALK"
+                    and e["levitate_t"] <= 0
+                    and (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
                 if in_r:
                     tgt = min(in_r, key=lambda x: x["rem_dist"])
                     rad = 1.5 if (o.skill_idx == 2 and o.sk_active) else 1.0
                     aftershocks = 3 if (o.skill_idx == 2 and o.sk_active) else 1
                     for e2 in visible_enemies:
-                        if e2["motion"] == "WALK" and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= rad:
+                        if (
+                            e2["motion"] == "WALK"
+                            and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
+                            <= rad
+                        ):
                             eff_d = max(0.0, e2["def"] - 90.0)
-                            d = phys_dmg(atk_val, eff_d) + aftershocks * phys_dmg(atk_val * 0.5, eff_d)
+                            d = phys_dmg(atk_val, eff_d) + aftershocks * phys_dmg(
+                                atk_val * 0.5, eff_d
+                            )
                             e2["hp"] -= d
                             o.dmg_dealt += d
                     o.atk_cd = interval
@@ -1870,7 +2636,13 @@ def run_sim(
             if o.name == "斩业星熊":
                 tgt = o.blocked[0] if o.blocked else None
                 if tgt is None:
-                    cands = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                    cands = [
+                        e
+                        for e in visible_enemies
+                        if e["motion"] == "WALK"
+                        and e["levitate_t"] <= 0
+                        and (int(round(e["x"])), int(round(e["y"]))) in rng
+                    ]
                     tgt = min(cands, key=lambda x: x["rem_dist"]) if cands else None
                 if tgt:
                     if o.skill_idx == 2 and o.sp_type == "INCREASE_WHEN_ATTACK":
@@ -1878,8 +2650,12 @@ def run_sim(
                         if o.sp >= o.sp_cost - 1e-9:
                             o.sp = 0.0
                             o.sk_activations += 1
-                            s_atk = o.bb.get("attack@atk_scale", 0.7 if o.skill_lv >= 7 else 0.55)
-                            s_sh = o.bb.get("shield_atk_scale", 1.1 if o.skill_lv >= 7 else 0.95)
+                            s_atk = o.bb.get(
+                                "attack@atk_scale", 0.7 if o.skill_lv >= 7 else 0.55
+                            )
+                            s_sh = o.bb.get(
+                                "shield_atk_scale", 1.1 if o.skill_lv >= 7 else 0.95
+                            )
                             h_rat = o.bb.get("heal_ratio", 0.15)
                             hit_tgts = list(o.blocked) if o.blocked else [tgt]
                             for bt in hit_tgts:
@@ -1889,7 +2665,14 @@ def run_sim(
                             shield_dmg_total = 0.0
                             for e2 in visible_enemies:
                                 if math.hypot(e2["x"] - o.x, e2["y"] - o.y) <= 1.55:
-                                    eres2 = e2["res"] * (1.0 - (e2["res_debuff_val"] if e2["res_debuff_t"] > 0 else 0.0))
+                                    eres2 = e2["res"] * (
+                                        1.0
+                                        - (
+                                            e2["res_debuff_val"]
+                                            if e2["res_debuff_t"] > 0
+                                            else 0.0
+                                        )
+                                    )
                                     ds = 2 * arts_dmg(atk_val * s_sh, eres2)
                                     e2["hp"] -= ds
                                     e2["sluggish_t"] = max(e2["sluggish_t"], 1.0)
@@ -1903,7 +2686,14 @@ def run_sim(
                             tgt["hp"] -= d
                             o.dmg_dealt += d
                     elif o.sk_active:
-                        eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                        eres = tgt["res"] * (
+                            1.0
+                            - (
+                                tgt["res_debuff_val"]
+                                if tgt["res_debuff_t"] > 0
+                                else 0.0
+                            )
+                        )
                         d = arts_dmg(atk_val, eres)
                         tgt["hp"] -= d
                         o.dmg_dealt += d
@@ -1918,14 +2708,25 @@ def run_sim(
                 if o.blocked:
                     tgt, is_r = o.blocked[0], False
                 else:
-                    in_r = [e for e in visible_enemies if (int(round(e["x"])), int(round(e["y"]))) in rng]
-                    tgt, is_r = (min(in_r, key=lambda x: x["rem_dist"]), True) if in_r else (None, False)
+                    in_r = [
+                        e
+                        for e in visible_enemies
+                        if (int(round(e["x"])), int(round(e["y"]))) in rng
+                    ]
+                    tgt, is_r = (
+                        (min(in_r, key=lambda x: x["rem_dist"]), True)
+                        if in_r
+                        else (None, False)
+                    )
                 if tgt:
                     o.sakiko_notes = min(10, o.sakiko_notes + 1)
                     def_pen = 0.03 * o.sakiko_notes
                     hits = 2 if o.sakiko_fever_t > 0 else 1
                     for _ in range(hits):
-                        d = phys_dmg(atk_val * (0.8 if is_r else 1.0), tgt["def"] * (1.0 - def_pen))
+                        d = phys_dmg(
+                            atk_val * (0.8 if is_r else 1.0),
+                            tgt["def"] * (1.0 - def_pen),
+                        )
                         tgt["hp"] -= d
                         o.dmg_dealt += d
                     if o.sakiko_fever_t <= 0:
@@ -1940,9 +2741,15 @@ def run_sim(
                 if o.blocked:
                     tgts = list(o.blocked)
                 else:
-                    in_r = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                    in_r = [
+                        e
+                        for e in visible_enemies
+                        if e["motion"] == "WALK"
+                        and e["levitate_t"] <= 0
+                        and (int(round(e["x"])), int(round(e["y"]))) in rng
+                    ]
                     in_r.sort(key=lambda x: x["rem_dist"])
-                    tgts = in_r[:o.current_block()]
+                    tgts = in_r[: o.current_block()]
                 if tgts:
                     for tgt in tgts:
                         d = phys_dmg(atk_val, tgt["def"])
@@ -1961,13 +2768,30 @@ def run_sim(
                 continue
 
             if o.name == "史尔特尔":
-                in_r = [e for e in visible_enemies if e["motion"] == "WALK" and e["levitate_t"] <= 0 and (int(round(e["x"])), int(round(e["y"]))) in rng]
+                in_r = [
+                    e
+                    for e in visible_enemies
+                    if e["motion"] == "WALK"
+                    and e["levitate_t"] <= 0
+                    and (int(round(e["x"])), int(round(e["y"]))) in rng
+                ]
                 if in_r:
                     in_r.sort(key=lambda x: x["rem_dist"])
                     tgts = in_r[:2] if (o.skill_idx == 2 and o.sk_active) else in_r[:1]
-                    bonus = 1.5 if (o.skill_idx == 2 and o.sk_active and len(tgts) == 1) else 1.0
+                    bonus = (
+                        1.5
+                        if (o.skill_idx == 2 and o.sk_active and len(tgts) == 1)
+                        else 1.0
+                    )
                     for tgt in tgts:
-                        eres = max(0.0, tgt["res"] - 12.0) * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                        eres = max(0.0, tgt["res"] - 12.0) * (
+                            1.0
+                            - (
+                                tgt["res_debuff_val"]
+                                if tgt["res_debuff_t"] > 0
+                                else 0.0
+                            )
+                        )
                         d = arts_dmg(atk_val * bonus, eres)
                         tgt["hp"] -= d
                         o.dmg_dealt += d
@@ -1981,21 +2805,32 @@ def run_sim(
                 continue
 
             if o.profession == "MEDIC":
-                injured = [a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6]
+                injured = [
+                    a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6
+                ]
                 if injured:
                     injured.sort(key=lambda a: a.hp / a.max_hp)
                     base_cnt = 3 if o.sub_prof in ("ringhealer", "chainhealer") else 1
-                    extra_cnt = int(o.bb.get("attack@max_target", o.bb.get("max_target", 0))) if o.sk_active else 0
+                    extra_cnt = (
+                        int(o.bb.get("attack@max_target", o.bb.get("max_target", 0)))
+                        if o.sk_active
+                        else 0
+                    )
                     heal_cnt = max(base_cnt, extra_cnt) if extra_cnt > 0 else base_cnt
-                    h_mul = float(o.bb.get("heal_scale", o.bb.get("atk_scale", 1.0))) if o.sk_active else 1.0
+                    h_mul = (
+                        float(o.bb.get("heal_scale", o.bb.get("atk_scale", 1.0)))
+                        if o.sk_active
+                        else 1.0
+                    )
                     for a in injured[:heal_cnt]:
                         _heal_ally(o, a, atk_val * h_mul)
                     o.atk_cd = interval
                 continue
 
-            can_hit_air = (o.position == "RANGED" or o.sub_prof == "lord")
+            can_hit_air = o.position == "RANGED" or o.sub_prof == "lord"
             in_r = [
-                e for e in visible_enemies
+                e
+                for e in visible_enemies
                 if (can_hit_air or (e["motion"] == "WALK" and e["levitate_t"] <= 0))
                 and (int(round(e["x"])), int(round(e["y"]))) in rng
             ]
@@ -2011,14 +2846,18 @@ def run_sim(
                     tgts = list(o.blocked)
                 else:
                     in_r.sort(key=lambda x: x["rem_dist"])
-                    tgts = in_r[:max(1, o.current_block())]
+                    tgts = in_r[: max(1, o.current_block())]
                 is_ranged_hit = False
             elif o.sub_prof == "fastshot":
                 fly = [e for e in in_r if e["motion"] == "FLY"]
                 pool = fly if fly else in_r
                 pool.sort(key=lambda x: x["rem_dist"])
-                max_t_cnt = int(o.bb.get("attack@max_target", o.bb.get("max_target", 1))) if o.sk_active else 1
-                tgts = pool[:max(1, max_t_cnt)]
+                max_t_cnt = (
+                    int(o.bb.get("attack@max_target", o.bb.get("max_target", 1)))
+                    if o.sk_active
+                    else 1
+                )
+                tgts = pool[: max(1, max_t_cnt)]
                 is_ranged_hit = False
             else:
                 if o.blocked:
@@ -2026,16 +2865,24 @@ def run_sim(
                     is_ranged_hit = False
                 else:
                     in_r.sort(key=lambda x: x["rem_dist"])
-                    max_t_cnt = int(o.bb.get("attack@max_target", o.bb.get("max_target", 1))) if o.sk_active else 1
-                    tgts = in_r[:max(1, max_t_cnt)]
-                    is_ranged_hit = (o.sub_prof == "lord")
+                    max_t_cnt = (
+                        int(o.bb.get("attack@max_target", o.bb.get("max_target", 1)))
+                        if o.sk_active
+                        else 1
+                    )
+                    tgts = in_r[: max(1, max_t_cnt)]
+                    is_ranged_hit = o.sub_prof == "lord"
 
             if tgts:
                 # Attack-recovery SP & auto power-strike
                 strike_scale = 1.0
                 strike_hits = 1
-                is_instant_strike = (o.dur == 0 or (o.dur < 0 and o.sp_cost <= 10))
-                if not o.sk_active and o.sp_type == "INCREASE_WHEN_ATTACK" and o.sp_cost > 0:
+                is_instant_strike = o.dur == 0 or (o.dur < 0 and o.sp_cost <= 10)
+                if (
+                    not o.sk_active
+                    and o.sp_type == "INCREASE_WHEN_ATTACK"
+                    and o.sp_cost > 0
+                ):
                     o.sp = min(o.sp_cost, o.sp + 1.0)
                     if o.sp >= o.sp_cost - 1e-9:
                         if o.skill_type == "AUTO" and is_instant_strike:
@@ -2045,7 +2892,13 @@ def run_sim(
                             strike_hits = max(1, int(o.bb.get("times", 1)))
                         elif o.skill_type == "AUTO":
                             o.activate_skill()
-                elif not o.sk_active and o.skill_type == "AUTO" and o.dur == 0 and o.sp >= o.sp_cost - 1e-9 and o.sp_cost > 0:
+                elif (
+                    not o.sk_active
+                    and o.skill_type == "AUTO"
+                    and o.dur == 0
+                    and o.sp >= o.sp_cost - 1e-9
+                    and o.sp_cost > 0
+                ):
                     o.sp = 0.0
                     o.sk_activations += 1
                     strike_scale = float(o.bb.get("atk_scale", 1.0))
@@ -2056,7 +2909,16 @@ def run_sim(
 
                 is_arts = (
                     o.profession == "CASTER"
-                    or o.sub_prof in ("slower", "artsfghter", "mystic", "chain", "phalanx", "splashcaster", "blastcaster")
+                    or o.sub_prof
+                    in (
+                        "slower",
+                        "artsfghter",
+                        "mystic",
+                        "chain",
+                        "phalanx",
+                        "splashcaster",
+                        "blastcaster",
+                    )
                     or (o.sub_prof == "artsprotector" and o.sk_active)
                 )
                 is_splash = o.sub_prof in ("splashcaster", "aoesniper", "siegesniper")
@@ -2067,9 +2929,19 @@ def run_sim(
                     for _ in range(strike_hits):
                         if is_splash:
                             for e2 in visible_enemies:
-                                if math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.1:
+                                if (
+                                    math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
+                                    <= 1.1
+                                ):
                                     if is_arts:
-                                        eres = e2["res"] * (1.0 - (e2["res_debuff_val"] if e2["res_debuff_t"] > 0 else 0.0))
+                                        eres = e2["res"] * (
+                                            1.0
+                                            - (
+                                                e2["res_debuff_val"]
+                                                if e2["res_debuff_t"] > 0
+                                                else 0.0
+                                            )
+                                        )
                                         d = arts_dmg(eff_hit_atk, eres)
                                     else:
                                         d = phys_dmg(eff_hit_atk, e2["def"])
@@ -2077,7 +2949,14 @@ def run_sim(
                                     o.dmg_dealt += d
                         else:
                             if is_arts:
-                                eres = tgt["res"] * (1.0 - (tgt["res_debuff_val"] if tgt["res_debuff_t"] > 0 else 0.0))
+                                eres = tgt["res"] * (
+                                    1.0
+                                    - (
+                                        tgt["res_debuff_val"]
+                                        if tgt["res_debuff_t"] > 0
+                                        else 0.0
+                                    )
+                                )
                                 d = arts_dmg(eff_hit_atk, eres)
                             else:
                                 d = phys_dmg(eff_hit_atk, tgt["def"])
@@ -2103,7 +2982,11 @@ def run_sim(
                         break
                 if not woke:
                     for ally in alive_ops:
-                        if ally is not o and ally.dream_sleeping and (ally.x, ally.y) in rng:
+                        if (
+                            ally is not o
+                            and ally.dream_sleeping
+                            and (ally.x, ally.y) in rng
+                        ):
                             ally.dream_sp += 1.0
                             woke = True
                             break
@@ -2125,7 +3008,11 @@ def run_sim(
                 _on_enemy_killed(e, alive_ops, t)
 
         # Enemy attacks
-        visible_enemies = [e for e in spawns if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"]]
+        visible_enemies = [
+            e
+            for e in spawns
+            if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"]
+        ]
         alive_ops = [o for o in ops if o.alive]
         for e in visible_enemies:
             # ForeverEnhance (圣堂剑士: consume 1 ammo every 6s for permanent +20% ATK & +20% SPD)
@@ -2135,8 +3022,12 @@ def run_sim(
                     e["enhance_timer"] -= e["enhance_cfg"]["interval"]
                     e["enhance_stacks"] += 1
                     cfg = e["enhance_cfg"]
-                    e["atk"] = cfg["base_atk"] * (1.0 + cfg["atk_add"] * e["enhance_stacks"])
-                    e["spd"] = cfg["base_spd"] * (1.0 + cfg["spd_add"] * e["enhance_stacks"])
+                    e["atk"] = cfg["base_atk"] * (
+                        1.0 + cfg["atk_add"] * e["enhance_stacks"]
+                    )
+                    e["spd"] = cfg["base_spd"] * (
+                        1.0 + cfg["spd_add"] * e["enhance_stacks"]
+                    )
             if e["stun_t"] > 0 or e["freeze_t"] > 0 or e["levitate_t"] > 0:
                 if e.get("beam_t", 0.0) > 0:
                     e["beam_t"] = 0.0
@@ -2152,7 +3043,11 @@ def run_sim(
                         btgt is not None
                         and btgt.alive
                         and not (btgt.is_flying() and not btgt.dream_sleeping)
-                        and (e["blocked_by"] is btgt or math.hypot(e["x"] - btgt.x, e["y"] - btgt.y) <= e["range_r"] + 1e-6)
+                        and (
+                            e["blocked_by"] is btgt
+                            or math.hypot(e["x"] - btgt.x, e["y"] - btgt.y)
+                            <= e["range_r"] + 1e-6
+                        )
                     )
                     if not in_beam_r:
                         e["beam_t"] = 0.0
@@ -2161,14 +3056,29 @@ def run_sim(
                     else:
                         e["beam_t"] = max(0.0, e["beam_t"] - dt)
                         if btgt.dream_sleeping:
-                            btgt.dream_sp = max(0.0, btgt.dream_sp + bcfg["sp_delta"] * dt)
+                            btgt.dream_sp = max(
+                                0.0, btgt.dream_sp + bcfg["sp_delta"] * dt
+                            )
                         e["beam_tick"] += dt
                         while e["beam_tick"] >= 1.0 - 1e-9 and btgt.alive:
                             e["beam_tick"] -= 1.0
                             att = None if e["invincible_t"] > 0 else e
-                            btgt.take_damage(e["atk"] * bcfg["atk_scale"], "MAGIC", alive_ops, attacker=att, reflect_ranged=reflect_ranged)
+                            btgt.take_damage(
+                                e["atk"] * bcfg["atk_scale"],
+                                "MAGIC",
+                                alive_ops,
+                                attacker=att,
+                                reflect_ranged=reflect_ranged,
+                            )
                             if not btgt.alive:
-                                deaths.append((round(t, 1), btgt.name, e["name"] + "(beam)", (round(e["x"], 1), round(e["y"], 1))))
+                                deaths.append(
+                                    (
+                                        round(t, 1),
+                                        btgt.name,
+                                        e["name"] + "(beam)",
+                                        (round(e["x"], 1), round(e["y"], 1)),
+                                    )
+                                )
                                 for be in btgt.blocked:
                                     be["blocked_by"] = None
                                 btgt.blocked = []
@@ -2188,9 +3098,12 @@ def run_sim(
                             btgt = e["blocked_by"]
                         else:
                             cands = [
-                                o for o in alive_ops
-                                if o.alive and not (o.is_flying() and not o.dream_sleeping)
-                                and math.hypot(e["x"] - o.x, e["y"] - o.y) <= e["range_r"] + 1e-6
+                                o
+                                for o in alive_ops
+                                if o.alive
+                                and not (o.is_flying() and not o.dream_sleeping)
+                                and math.hypot(e["x"] - o.x, e["y"] - o.y)
+                                <= e["range_r"] + 1e-6
                             ]
                             if cands:
                                 cands.sort(key=lambda x: x.deploy_order, reverse=True)
@@ -2207,20 +3120,44 @@ def run_sim(
                 if e["_bomb_cd"] <= 1e-9:
                     bomb_r = float(e.get("skill_range_r", e.get("range_r", 2.5)))
                     cands = [
-                        o for o in alive_ops
-                        if o.alive and not o.is_flying() and math.hypot(e["x"] - o.x, e["y"] - o.y) <= bomb_r + 1e-6
+                        o
+                        for o in alive_ops
+                        if o.alive
+                        and not o.is_flying()
+                        and math.hypot(e["x"] - o.x, e["y"] - o.y) <= bomb_r + 1e-6
                     ]
                     if cands:
                         cands.sort(key=lambda x: x.deploy_order, reverse=True)
                         tgt = cands[0]
                         for sop in alive_ops:
-                            if sop.alive and math.hypot(sop.x - tgt.x, sop.y - tgt.y) <= 1.5 + 1e-6:
-                                att = e if (sop is tgt and e["invincible_t"] <= 0) else None
-                                sop.take_damage(e["atk"], "MAGIC", alive_ops, attacker=att, reflect_ranged=False)
+                            if (
+                                sop.alive
+                                and math.hypot(sop.x - tgt.x, sop.y - tgt.y)
+                                <= 1.5 + 1e-6
+                            ):
+                                att = (
+                                    e
+                                    if (sop is tgt and e["invincible_t"] <= 0)
+                                    else None
+                                )
+                                sop.take_damage(
+                                    e["atk"],
+                                    "MAGIC",
+                                    alive_ops,
+                                    attacker=att,
+                                    reflect_ranged=False,
+                                )
                                 if sop.alive:
                                     sop.apply_cold(10.0)
                                 else:
-                                    deaths.append((round(t, 1), sop.name, e["name"] + "(bomb)", (round(e["x"], 1), round(e["y"], 1))))
+                                    deaths.append(
+                                        (
+                                            round(t, 1),
+                                            sop.name,
+                                            e["name"] + "(bomb)",
+                                            (round(e["x"], 1), round(e["y"], 1)),
+                                        )
+                                    )
                                     for be in sop.blocked:
                                         be["blocked_by"] = None
                                     sop.blocked = []
@@ -2234,9 +3171,13 @@ def run_sim(
             if e["blocked_by"] is not None and e["blocked_by"].alive:
                 targets = [e["blocked_by"]]
             elif e["ranged"]:
-                cands = [o for o in alive_ops if math.hypot(e["x"] - o.x, e["y"] - o.y) <= e["range_r"] + 1e-6]
+                cands = [
+                    o
+                    for o in alive_ops
+                    if math.hypot(e["x"] - o.x, e["y"] - o.y) <= e["range_r"] + 1e-6
+                ]
                 cands.sort(key=lambda x: x.deploy_order, reverse=True)
-                targets = cands[:max(1, int(e.get("multi_target", 1)))]
+                targets = cands[: max(1, int(e.get("multi_target", 1)))]
             if targets:
                 dmg_atk = e["atk"] * float(e.get("atk_mul_next", 1.0))
                 e["atk_mul_next"] = 1.0
@@ -2246,14 +3187,35 @@ def run_sim(
                     if e.get("splash_r", 0.0) > 0:
                         sr = e["splash_r"]
                         splash_ops = [
-                            a for a in alive_ops
-                            if a.alive and abs(a.x - tgt_op.x) <= sr + 1e-6 and abs(a.y - tgt_op.y) <= sr + 1e-6
+                            a
+                            for a in alive_ops
+                            if a.alive
+                            and abs(a.x - tgt_op.x) <= sr + 1e-6
+                            and abs(a.y - tgt_op.y) <= sr + 1e-6
                         ]
                         for sop in splash_ops:
-                            att = e if (sop is tgt_op and e["invincible_t"] <= 0) else None
-                            sop.take_damage(dmg_atk, e["dmg_type"], alive_ops, attacker=att, reflect_ranged=reflect_ranged)
+                            att = (
+                                e
+                                if (sop is tgt_op and e["invincible_t"] <= 0)
+                                else None
+                            )
+                            sop.take_damage(
+                                dmg_atk,
+                                e["dmg_type"],
+                                alive_ops,
+                                attacker=att,
+                                reflect_ranged=reflect_ranged,
+                            )
                             if not sop.alive:
-                                deaths.append((round(t, 1), sop.name, e["name"] + ("(splash)" if sop is not tgt_op else ""), (round(e["x"], 1), round(e["y"], 1))))
+                                deaths.append(
+                                    (
+                                        round(t, 1),
+                                        sop.name,
+                                        e["name"]
+                                        + ("(splash)" if sop is not tgt_op else ""),
+                                        (round(e["x"], 1), round(e["y"], 1)),
+                                    )
+                                )
                                 for be in sop.blocked:
                                     be["blocked_by"] = None
                                 sop.blocked = []
@@ -2267,13 +3229,26 @@ def run_sim(
                             elif _ek in ("enemy_1065_snwolf", "enemy_1064_snsbr"):
                                 _ice_mul = 1.5
                         eff_dmg_atk = dmg_atk * _ice_mul
-                        tgt_op.take_damage(eff_dmg_atk, e["dmg_type"], alive_ops, attacker=att, reflect_ranged=reflect_ranged)
+                        tgt_op.take_damage(
+                            eff_dmg_atk,
+                            e["dmg_type"],
+                            alive_ops,
+                            attacker=att,
+                            reflect_ranged=reflect_ranged,
+                        )
                         if tgt_op.alive and e.get("key") == "enemy_1068_snmage":
                             e["_atk_cnt"] = e.get("_atk_cnt", 0) + 1
                             if e["_atk_cnt"] % 3 == 0:
                                 tgt_op.apply_cold(10.0)
                         if not tgt_op.alive:
-                            deaths.append((round(t, 1), tgt_op.name, e["name"], (round(e["x"], 1), round(e["y"], 1))))
+                            deaths.append(
+                                (
+                                    round(t, 1),
+                                    tgt_op.name,
+                                    e["name"],
+                                    (round(e["x"], 1), round(e["y"], 1)),
+                                )
+                            )
                             for be in tgt_op.blocked:
                                 be["blocked_by"] = None
                             tgt_op.blocked = []
@@ -2327,7 +3302,9 @@ def run_sim(
     }
     if verbose:
         mode = f"{'CM' if cm else 'Normal'} Lv{skill_lv} (lag={action_lag}s, click={click_delay}s)"
-        print(f"=== {mode}: kills={kills}/{total_enemies} leaks={leaks} deaths={len(deaths)} t={t:.1f}s done={res['all_actions_done']} ===")
+        print(
+            f"=== {mode}: kills={kills}/{total_enemies} leaks={leaks} deaths={len(deaths)} t={t:.1f}s done={res['all_actions_done']} ==="
+        )
         if leaked_list:
             print("  LEAKED:", leaked_list)
         if deaths:
@@ -2376,7 +3353,11 @@ def run_stress_matrix(
                         prefer_right=pr,
                         max_t=max_t,
                     )
-                    min_st = min(r["op_stats"], key=lambda x: x["min_pct"]) if r["op_stats"] else {"min_pct": 100.0, "name": "-"}
+                    min_st = (
+                        min(r["op_stats"], key=lambda x: x["min_pct"])
+                        if r["op_stats"]
+                        else {"min_pct": 100.0, "name": "-"}
+                    )
                     rev = any(st["sbell_rev"] or st["ego"] for st in r["op_stats"])
                     ok = (
                         r["kills"] == r["total"]

@@ -26,30 +26,78 @@ DEFAULT_BOX = os.path.join(USER_DIR, "Arknights_OperBox_Export.json")
 DEFAULT_OPS_FULL = os.path.join(USER_DIR, "owned_operators_full.json")
 
 VALID_ACTION_TYPES = {
-    "Deploy", "Skill", "Retreat", "SpeedUp", "BulletTime",
-    "SkillUsage", "Output", "SkillDaemon", "MoveCamera", "ResetStopwatch",
-    "部署", "技能", "撤退", "二倍速", "子弹时间",
-    "技能用法", "打印", "摆完挂机", "移动镜头", "重置全局计时器",
+    "Deploy",
+    "Skill",
+    "Retreat",
+    "SpeedUp",
+    "BulletTime",
+    "SkillUsage",
+    "Output",
+    "SkillDaemon",
+    "MoveCamera",
+    "ResetStopwatch",
+    "部署",
+    "技能",
+    "撤退",
+    "二倍速",
+    "子弹时间",
+    "技能用法",
+    "打印",
+    "摆完挂机",
+    "移动镜头",
+    "重置全局计时器",
 }
 VALID_DIRS = {"Left", "Right", "Up", "Down", "None", "左", "右", "上", "下", "无"}
 
 # 常见关卡预置可部署装置（predefines.tokenCards）静态元数据：
 # instant_consume=True 表示部署后立即生效自爆/消失，不长期占用地块与部署上限
 STAGE_TOKEN_CARDS = {
-    "trap_045_dublst": {"name": "爆破装置", "position": "MELEE", "instant_consume": True},
+    "trap_045_dublst": {
+        "name": "爆破装置",
+        "position": "MELEE",
+        "instant_consume": True,
+    },
     "trap_001_crate": {"name": "障碍物", "position": "MELEE", "instant_consume": False},
     "trap_002_emp": {"name": "干扰地雷", "position": "MELEE", "instant_consume": True},
-    "trap_005_sensor": {"name": "侦测器", "position": "MELEE", "instant_consume": False},
-    "trap_006_antidr": {"name": "防空符文", "position": "RANGED", "instant_consume": False},
+    "trap_005_sensor": {
+        "name": "侦测器",
+        "position": "MELEE",
+        "instant_consume": False,
+    },
+    "trap_006_antidr": {
+        "name": "防空符文",
+        "position": "RANGED",
+        "instant_consume": False,
+    },
     "trap_007_ballis": {"name": "弩炮", "position": "MELEE", "instant_consume": False},
-    "trap_008_farm": {"name": "源石祭坛", "position": "MELEE", "instant_consume": False},
+    "trap_008_farm": {
+        "name": "源石祭坛",
+        "position": "MELEE",
+        "instant_consume": False,
+    },
     "trap_011_ore": {"name": "源石矿脉", "position": "MELEE", "instant_consume": False},
     "trap_012_mine": {"name": "地雷", "position": "MELEE", "instant_consume": True},
-    "trap_013_trub": {"name": "干扰装置", "position": "MELEE", "instant_consume": False},
-    "trap_020_roadblock": {"name": "路障", "position": "MELEE", "instant_consume": False},
+    "trap_013_trub": {
+        "name": "干扰装置",
+        "position": "MELEE",
+        "instant_consume": False,
+    },
+    "trap_020_roadblock": {
+        "name": "路障",
+        "position": "MELEE",
+        "instant_consume": False,
+    },
     "trap_032_mound": {"name": "土石堆", "position": "MELEE", "instant_consume": False},
-    "trap_080_garage": {"name": "便携补给站", "position": "MELEE", "instant_consume": False},
-    "trap_238_hlice": {"name": "冰淇淋机", "position": "MELEE", "instant_consume": False},
+    "trap_080_garage": {
+        "name": "便携补给站",
+        "position": "MELEE",
+        "instant_consume": False,
+    },
+    "trap_238_hlice": {
+        "name": "冰淇淋机",
+        "position": "MELEE",
+        "instant_consume": False,
+    },
 }
 STAGE_TOKEN_BY_NAME = {v["name"]: {"key": k, **v} for k, v in STAGE_TOKEN_CARDS.items()}
 
@@ -58,7 +106,9 @@ def _validate_oper_requirements(nm, req, owned, errors, warnings, prefix=""):
     if req is None:
         return
     if not isinstance(req, dict):
-        errors.append(f"{prefix}Oper {nm}: requirements must be an object, got {type(req).__name__}")
+        errors.append(
+            f"{prefix}Oper {nm}: requirements must be an object, got {type(req).__name__}"
+        )
         return
     if not req:
         return
@@ -79,7 +129,9 @@ def _validate_oper_requirements(nm, req, owned, errors, warnings, prefix=""):
         ("potential", req_pot, 0, 6),
     ):
         if not isinstance(v, int) or isinstance(v, bool) or not (lo <= v <= hi):
-            errors.append(f"{prefix}Oper {nm}: invalid requirements.{k}={v!r} (expected int in [{lo},{hi}])")
+            errors.append(
+                f"{prefix}Oper {nm}: invalid requirements.{k}={v!r} (expected int in [{lo},{hi}])"
+            )
 
     if owned is not None:
         u_elite = int(owned.get("elite") or 0)
@@ -87,22 +139,44 @@ def _validate_oper_requirements(nm, req, owned, errors, warnings, prefix=""):
         u_pot = int(owned.get("potential") or 1)
         if isinstance(req_elite, int) and req_elite > 0:
             if u_elite < req_elite:
-                errors.append(f"{prefix}Oper {nm}: requirements.elite={req_elite} exceeds owned E{u_elite}")
-            elif u_elite == req_elite and isinstance(req_level, int) and req_level > 0 and u_level < req_level:
-                errors.append(f"{prefix}Oper {nm}: requirements.level={req_level} exceeds owned E{u_elite} Lv{u_level}")
+                errors.append(
+                    f"{prefix}Oper {nm}: requirements.elite={req_elite} exceeds owned E{u_elite}"
+                )
+            elif (
+                u_elite == req_elite
+                and isinstance(req_level, int)
+                and req_level > 0
+                and u_level < req_level
+            ):
+                errors.append(
+                    f"{prefix}Oper {nm}: requirements.level={req_level} exceeds owned E{u_elite} Lv{u_level}"
+                )
         elif isinstance(req_level, int) and req_level > 0:
             if req_level > 80 and u_elite < 2:
-                errors.append(f"{prefix}Oper {nm}: requirements.level={req_level} requires E2 (owned E{u_elite} Lv{u_level})")
+                errors.append(
+                    f"{prefix}Oper {nm}: requirements.level={req_level} requires E2 (owned E{u_elite} Lv{u_level})"
+                )
             elif u_level < req_level:
-                errors.append(f"{prefix}Oper {nm}: requirements.level={req_level} exceeds owned Lv{u_level}")
+                errors.append(
+                    f"{prefix}Oper {nm}: requirements.level={req_level} exceeds owned Lv{u_level}"
+                )
         if isinstance(req_pot, int) and req_pot > 0 and u_pot < req_pot:
-            errors.append(f"{prefix}Oper {nm}: requirements.potential={req_pot} exceeds owned P{u_pot}")
+            errors.append(
+                f"{prefix}Oper {nm}: requirements.potential={req_pot} exceeds owned P{u_pot}"
+            )
 
     unv = []
     if isinstance(req_skill_lv, int) and req_skill_lv > 0:
-        unv.append(f"skill_level={req_skill_lv}" + (f"(专{req_skill_lv - 7})" if req_skill_lv >= 8 else ""))
-    if (isinstance(req_module, int) and req_module > 0) or (isinstance(req_module_lv, int) and req_module_lv > 0):
-        unv.append(f"module={req_module}" + (f"/Lv{req_module_lv}" if req_module_lv else ""))
+        unv.append(
+            f"skill_level={req_skill_lv}"
+            + (f"(专{req_skill_lv - 7})" if req_skill_lv >= 8 else "")
+        )
+    if (isinstance(req_module, int) and req_module > 0) or (
+        isinstance(req_module_lv, int) and req_module_lv > 0
+    ):
+        unv.append(
+            f"module={req_module}" + (f"/Lv{req_module_lv}" if req_module_lv else "")
+        )
     if unv:
         warnings.append(
             f"{prefix}Oper {nm}: requirements specifies {', '.join(unv)} "
@@ -123,7 +197,9 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
     if not hw.get("stage_name"):
         errors.append("Missing or empty stage_name")
     if hw.get("minimum_required") != "v6.7.0":
-        warnings.append(f"minimum_required={hw.get('minimum_required')!r} (recommended 'v6.7.0')")
+        warnings.append(
+            f"minimum_required={hw.get('minimum_required')!r} (recommended 'v6.7.0')"
+        )
     if hw.get("difficulty") not in (0, 1, 2, 3):
         errors.append(f"Invalid difficulty: {hw.get('difficulty')!r}")
 
@@ -148,10 +224,14 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
         if nm not in box:
             errors.append(f"Oper not owned in user/Arknights_OperBox_Export.json: {nm}")
             continue
-        _validate_oper_requirements(nm, op.get("requirements"), box.get(nm), errors, warnings)
+        _validate_oper_requirements(
+            nm, op.get("requirements"), box.get(nm), errors, warnings
+        )
         odata = ops_full.get(nm)
         if not odata:
-            errors.append(f"Oper missing from user/owned_operators_full.json (run extract_data.py --box): {nm}")
+            errors.append(
+                f"Oper missing from user/owned_operators_full.json (run extract_data.py --box): {nm}"
+            )
             continue
         sk_list = [s for s in odata["skills"] if s["index"] == sk_i]
         if not sk_list:
@@ -164,9 +244,13 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
         if not sk.get("unlocked"):
             errors.append(f"Oper {nm} S{sk_i} is LOCKED at E{odata['elite']}")
         if sk.get("skillType") in ("AUTO", "PASSIVE") and su != 0:
-            errors.append(f"Oper {nm} S{sk_i} is {sk.get('skillType')} but skill_usage={su} (MUST be 0)")
+            errors.append(
+                f"Oper {nm} S{sk_i} is {sk.get('skillType')} but skill_usage={su} (MUST be 0)"
+            )
         if nm == "丰川祥子" and sk_i == 2 and su != 0:
-            warnings.append(f"丰川祥子 S2 skill_usage={su}; if keeping default Piano mode, use 0")
+            warnings.append(
+                f"丰川祥子 S2 skill_usage={su}; if keeping default Piano mode, use 0"
+            )
 
     groups = hw.get("groups") or []
     group_names = set()
@@ -176,14 +260,20 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
         gname = grp.get("name")
         if gname:
             group_names.add(gname)
-        g_ops = [o for o in (grp.get("opers") or []) if isinstance(o, dict) and o.get("name")]
+        g_ops = [
+            o for o in (grp.get("opers") or []) if isinstance(o, dict) and o.get("name")
+        ]
         owned_g_ops = [o for o in g_ops if o["name"] in box]
         if g_ops and not owned_g_ops:
             errors.append(f"Group {gname!r}: no owned operator available in box")
         for gop in owned_g_ops:
             _validate_oper_requirements(
-                gop["name"], gop.get("requirements"), box.get(gop["name"]),
-                errors, warnings, prefix=f"Group {gname!r} -> ",
+                gop["name"],
+                gop.get("requirements"),
+                box.get(gop["name"]),
+                errors,
+                warnings,
+                prefix=f"Group {gname!r} -> ",
             )
 
     lv = None
@@ -209,10 +299,11 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
     diff = hw.get("difficulty", 3)
     if rows is not None:
         import re
+
         for src_lv in (lv, lv_cm):
             if not src_lv:
                 continue
-            for rune in (src_lv.get("runes") or []):
+            for rune in src_lv.get("runes") or []:
                 if rune.get("key") != "global_forbid_location":
                     continue
                 mask = rune.get("difficultyMask", "ALL")
@@ -220,9 +311,11 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                     continue
                 if mask == "NORMAL" and diff not in (1, 3):
                     continue
-                for bb in (rune.get("blackboard") or []):
+                for bb in rune.get("blackboard") or []:
                     if bb.get("key") == "location" and bb.get("valueStr"):
-                        for rm in re.finditer(r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", bb["valueStr"]):
+                        for rm in re.finditer(
+                            r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", bb["valueStr"]
+                        ):
                             r_u, c_u = int(rm.group(1)), int(rm.group(2))
                             forbidden_tiles.add((c_u, (rows - 1) - r_u))
 
@@ -234,23 +327,30 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             (x, y)
             for y in range(rows)
             for x in range(cols)
-            if tiles[grid[y][x]].get("tileKey") in ("tile_sleep_road", "tile_sleep_wall")
+            if tiles[grid[y][x]].get("tileKey")
+            in ("tile_sleep_road", "tile_sleep_wall")
         }
         pre = lv.get("predefines") or {}
-        for tk in (pre.get("tokenInsts") or []):
-            if (tk.get("inst") or {}).get("characterKey") == "trap_237_hlnpcb" and not tk.get("hidden", False):
+        for tk in pre.get("tokenInsts") or []:
+            if (tk.get("inst") or {}).get(
+                "characterKey"
+            ) == "trap_237_hlnpcb" and not tk.get("hidden", False):
                 p = tk["position"]
                 pt = (int(p["col"]), (rows - 1) - int(p["row"]))
                 if pt in sleep_tiles:
                     sleeping_caretakers.add(pt)
-        for tc in (pre.get("tokenCards") or []):
+        for tc in pre.get("tokenCards") or []:
             ck = (tc.get("inst") or {}).get("characterKey")
             if ck in STAGE_TOKEN_CARDS:
                 meta = STAGE_TOKEN_CARDS[ck]
                 cnt = int(tc.get("initialCnt", 1) or 1)
                 cur = stage_token_cards.get(meta["name"])
                 if cur is None:
-                    stage_token_cards[meta["name"]] = {"key": ck, **meta, "initial_cnt": cnt}
+                    stage_token_cards[meta["name"]] = {
+                        "key": ck,
+                        **meta,
+                        "initial_cnt": cnt,
+                    }
                 else:
                     cur["initial_cnt"] += cnt
 
@@ -268,7 +368,9 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
         if t not in VALID_ACTION_TYPES:
             errors.append(f"Action {idx}: unknown type {t!r}")
         if act.get("costs", 0) >= 100:
-            warnings.append(f"Action {idx}: 3-digit costs ({act['costs']}) may suffer OCR errors in MAA")
+            warnings.append(
+                f"Action {idx}: 3-digit costs ({act['costs']}) may suffer OCR errors in MAA"
+            )
         if t in ("Deploy", "部署"):
             nm = act.get("name")
             is_stage_token = False
@@ -297,7 +399,9 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                 elif is_stage_token and token_meta:
                     pos_req = token_meta.get("position")
                 if not (0 <= x < cols and 0 <= y < rows):
-                    errors.append(f"Action {idx}: out of bounds ({x},{y}) for {cols}x{rows}")
+                    errors.append(
+                        f"Action {idx}: out of bounds ({x},{y}) for {cols}x{rows}"
+                    )
                 else:
                     tile = tiles[grid[y][x]]
                     bt = tile["buildableType"]
@@ -310,10 +414,15 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                             f"Action {idx}: {nm} deployed on rune-forbidden tile ({x},{y})"
                         )
             if (x, y) in occupied:
-                errors.append(f"Action {idx}: ({x},{y}) already occupied by {occupied[(x, y)]}")
+                errors.append(
+                    f"Action {idx}: ({x},{y}) already occupied by {occupied[(x, y)]}"
+                )
             if is_stage_token and token_meta:
                 token_card_used[nm] = token_card_used.get(nm, 0) + 1
-                if "initial_cnt" in token_meta and token_card_used[nm] > token_meta["initial_cnt"]:
+                if (
+                    "initial_cnt" in token_meta
+                    and token_card_used[nm] > token_meta["initial_cnt"]
+                ):
                     errors.append(
                         f"Action {idx}: stage tokenCard {nm!r} deployed {token_card_used[nm]} times "
                         f"(initialCnt={token_meta['initial_cnt']})"
@@ -323,15 +432,21 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                     occupied[(x, y)] = nm
                     max_on_field = max(max_on_field, len(on_field))
                     if strict_limit is not None and len(on_field) > strict_limit:
-                        errors.append(f"Action {idx}: on-field count {len(on_field)} exceeds limit {strict_limit} ({char_limits})")
+                        errors.append(
+                            f"Action {idx}: on-field count {len(on_field)} exceeds limit {strict_limit} ({char_limits})"
+                        )
             else:
                 if nm in on_field:
-                    errors.append(f"Action {idx}: {nm} already on field at {on_field[nm]}")
+                    errors.append(
+                        f"Action {idx}: {nm} already on field at {on_field[nm]}"
+                    )
                 on_field[nm] = (x, y)
                 occupied[(x, y)] = nm
                 max_on_field = max(max_on_field, len(on_field))
                 if strict_limit is not None and len(on_field) > strict_limit:
-                    errors.append(f"Action {idx}: on-field count {len(on_field)} exceeds limit {strict_limit} ({char_limits})")
+                    errors.append(
+                        f"Action {idx}: on-field count {len(on_field)} exceeds limit {strict_limit} ({char_limits})"
+                    )
         elif t in ("Skill", "技能"):
             nm = act.get("name")
             if nm and nm in oper_skill_meta:
@@ -348,7 +463,9 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                 else:
                     sx, sy = loc
                     if lv and not (0 <= sx < cols and 0 <= sy < rows):
-                        errors.append(f"Action {idx}: Skill location ({sx},{sy}) out of bounds for {cols}x{rows}")
+                        errors.append(
+                            f"Action {idx}: Skill location ({sx},{sy}) out of bounds for {cols}x{rows}"
+                        )
                     if (sx, sy) in sleeping_caretakers:
                         warnings.append(
                             f"Action {idx}: Skill at ({sx},{sy}) targets a sleeping trap_237_hlnpcb "
@@ -358,7 +475,9 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             nm = act.get("name")
             new_u = act.get("skill_usage")
             if not nm or (nm not in oper_names and nm not in group_names):
-                errors.append(f"Action {idx}: SkillUsage target {nm!r} not in opers/groups")
+                errors.append(
+                    f"Action {idx}: SkillUsage target {nm!r} not in opers/groups"
+                )
             if new_u not in (0, 1, 2, 3):
                 errors.append(f"Action {idx}: invalid SkillUsage value {new_u!r}")
             else:
@@ -396,11 +515,23 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
 
 def main():
     p = argparse.ArgumentParser(description="MAA 作业通用静态校验工具")
-    p.add_argument("target", nargs="?", help="作业 JSON 路径或目录（默认校验 homework/*.json）")
-    p.add_argument("--level", help="普通关 level_*.json 路径（启用坐标/地块/部署上限校验）")
-    p.add_argument("--cm-level", help="突袭关 level_*.json 路径（同时校核突袭部署上限）")
-    p.add_argument("--box", default=DEFAULT_BOX, help="user/Arknights_OperBox_Export.json 路径")
-    p.add_argument("--ops-full", default=DEFAULT_OPS_FULL, help="user/owned_operators_full.json 路径")
+    p.add_argument(
+        "target", nargs="?", help="作业 JSON 路径或目录（默认校验 homework/*.json）"
+    )
+    p.add_argument(
+        "--level", help="普通关 level_*.json 路径（启用坐标/地块/部署上限校验）"
+    )
+    p.add_argument(
+        "--cm-level", help="突袭关 level_*.json 路径（同时校核突袭部署上限）"
+    )
+    p.add_argument(
+        "--box", default=DEFAULT_BOX, help="user/Arknights_OperBox_Export.json 路径"
+    )
+    p.add_argument(
+        "--ops-full",
+        default=DEFAULT_OPS_FULL,
+        help="user/owned_operators_full.json 路径",
+    )
     args = p.parse_args()
 
     if not os.path.exists(args.box):
@@ -432,7 +563,9 @@ def main():
 
     any_err = False
     for fp in files:
-        errs, warns, st = validate_one(fp, box, ops_full, level_path=args.level, cm_level_path=args.cm_level)
+        errs, warns, st = validate_one(
+            fp, box, ops_full, level_path=args.level, cm_level_path=args.cm_level
+        )
         lim_s = f"/{st['limit']}" if st.get("limit") is not None else ""
         status = "PASS" if not errs else "FAIL"
         print(

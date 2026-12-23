@@ -16,6 +16,11 @@ dependencies = [
     "httpx2>=2.18.1",
 ]
 
+[dependency-groups]
+dev = [
+    "ruff",
+]
+
 [project.scripts]
 an-extract = "artificial_nights.extract_data:main"
 an-analyze = "artificial_nights.analyze_stage:main"
@@ -24,3 +29,48 @@ an-prts-plus = "artificial_nights.prts_plus:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/artificial_nights"]
+
+[tool.ruff]
+line-length = 88
+indent-width = 4
+target-version = "py312"
+exclude = [
+    ".bzr",
+    ".direnv",
+    ".eggs",
+    ".git",
+    ".git-rewrite",
+    ".hg",
+    ".ipynb_checkpoints",
+    ".mypy_cache",
+    ".nox",
+    ".pants.d",
+    ".pyenv",
+    ".pytest_cache",
+    ".pytype",
+    ".ruff_cache",
+    ".svn",
+    ".tox",
+    ".venv",
+    ".vscode",
+    "__pypackages__",
+    "_build",
+    "buck-out",
+    "build",
+    "dist",
+    "node_modules",
+    "site-packages",
+    "venv",
+]
+
+[tool.ruff.lint]
+select = ["I", "F"]
+ignore = []
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+docstring-code-format = false
+docstring-code-line-length = "dynamic"

@@ -28,14 +28,13 @@ try:
         DEFAULT_PRTS_PLUS_BASE_URL,
         DEFAULT_TIMEOUT,
         DEFAULT_USER_AGENT,
+        VALID_STAGE_SOURCES,
         StageNotFoundError,
         StageRecord,
         StageSource,
-        VALID_STAGE_SOURCES,
         load_prts_plus_stages,
         match_stages,
         resolve_stages,
-        strip_difficulty_tag,
     )
 except ImportError:
     from stage_resolver import (
@@ -43,14 +42,13 @@ except ImportError:
         DEFAULT_PRTS_PLUS_BASE_URL,
         DEFAULT_TIMEOUT,
         DEFAULT_USER_AGENT,
+        VALID_STAGE_SOURCES,
         StageNotFoundError,
         StageRecord,
         StageSource,
-        VALID_STAGE_SOURCES,
         load_prts_plus_stages,
         match_stages,
         resolve_stages,
-        strip_difficulty_tag,
     )
 
 DEFAULT_BASE_URL = DEFAULT_PRTS_PLUS_BASE_URL
@@ -160,13 +158,23 @@ def check_opers_requirements(
     for grp in groups:
         if not isinstance(grp, dict):
             continue
-        grp_ops = [o for o in (grp.get("opers") or []) if isinstance(o, dict) and o.get("name")]
-        owned_candidates = [o for o in grp_ops if str(o.get("name") or "").strip() in owned_box]
+        grp_ops = [
+            o for o in (grp.get("opers") or []) if isinstance(o, dict) and o.get("name")
+        ]
+        owned_candidates = [
+            o for o in grp_ops if str(o.get("name") or "").strip() in owned_box
+        ]
         if not owned_candidates:
             continue
-        grp_name = str(grp.get("name") or "/".join(str(o.get("name")) for o in grp_ops[:3])).strip()
-        cand_results = [_check_single_oper_requirements(o, owned_box) for o in owned_candidates]
-        passing = [(o, v, mm) for o, (u, v, mm) in zip(owned_candidates, cand_results) if not u]
+        grp_name = str(
+            grp.get("name") or "/".join(str(o.get("name")) for o in grp_ops[:3])
+        ).strip()
+        cand_results = [
+            _check_single_oper_requirements(o, owned_box) for o in owned_candidates
+        ]
+        passing = [
+            (o, v, mm) for o, (u, v, mm) in zip(owned_candidates, cand_results) if not u
+        ]
         if not passing:
             details = [
                 f"{o.get('name')}({'/'.join(u)})"
@@ -177,7 +185,9 @@ def check_opers_requirements(
         else:
             if all(v for _, v, _ in passing):
                 o0, v0, _ = passing[0]
-                unverified_all.append(f"[组:{grp_name}:{o0.get('name')}]({'/'.join(v0)})")
+                unverified_all.append(
+                    f"[组:{grp_name}:{o0.get('name')}]({'/'.join(v0)})"
+                )
             if all(mm for _, _, mm in passing):
                 has_mm = True
 
@@ -225,7 +235,9 @@ class CopilotSummary:
         diff_raw = content.get("difficulty")
         difficulty = int(diff_raw) if isinstance(diff_raw, int) else None
         opers = content.get("opers") if isinstance(content.get("opers"), list) else []
-        groups = content.get("groups") if isinstance(content.get("groups"), list) else []
+        groups = (
+            content.get("groups") if isinstance(content.get("groups"), list) else []
+        )
         return cls(
             id=int(data["id"]),
             upload_time=str(data.get("upload_time") or ""),
@@ -256,7 +268,11 @@ class CopilotSummary:
 
     @property
     def operator_names(self) -> list[str]:
-        return [str(o.get("name")) for o in self.opers if isinstance(o, dict) and o.get("name")]
+        return [
+            str(o.get("name"))
+            for o in self.opers
+            if isinstance(o, dict) and o.get("name")
+        ]
 
     def missing_from_box(self, owned_names: set[str]) -> list[str]:
         """返回相对指定干员箱缺失的必需干员或无可用人选的编队组。"""
@@ -285,7 +301,9 @@ class CopilotSummary:
                     seen.add(label)
         return missing
 
-    def check_requirements(self, owned_box: dict[str, dict[str, Any]]) -> RequirementsCheck:
+    def check_requirements(
+        self, owned_box: dict[str, dict[str, Any]]
+    ) -> RequirementsCheck:
         """核验本作业 opers/groups 中的 requirements 与个人干员箱的匹配情况。"""
         return check_opers_requirements(self.opers, self.groups, owned_box)
 
@@ -355,12 +373,24 @@ class CopilotDetail:
         opers = self.copilot.get("opers")
         if not isinstance(opers, list):
             return []
-        return [str(o.get("name")) for o in opers if isinstance(o, dict) and o.get("name")]
+        return [
+            str(o.get("name")) for o in opers if isinstance(o, dict) and o.get("name")
+        ]
 
-    def check_requirements(self, owned_box: dict[str, dict[str, Any]]) -> RequirementsCheck:
+    def check_requirements(
+        self, owned_box: dict[str, dict[str, Any]]
+    ) -> RequirementsCheck:
         """核验完整作业 opers/groups 中的 requirements 与个人干员箱的匹配情况。"""
-        opers = self.copilot.get("opers") if isinstance(self.copilot.get("opers"), list) else []
-        groups = self.copilot.get("groups") if isinstance(self.copilot.get("groups"), list) else []
+        opers = (
+            self.copilot.get("opers")
+            if isinstance(self.copilot.get("opers"), list)
+            else []
+        )
+        groups = (
+            self.copilot.get("groups")
+            if isinstance(self.copilot.get("groups"), list)
+            else []
+        )
         return check_opers_requirements(opers, groups, owned_box)
 
 
@@ -388,7 +418,9 @@ def _parse_content_json(raw_content: Any) -> dict[str, Any]:
     return {}
 
 
-def load_owned_operator_box(box_path: str | Path = DEFAULT_BOX_PATH) -> dict[str, dict[str, Any]]:
+def load_owned_operator_box(
+    box_path: str | Path = DEFAULT_BOX_PATH,
+) -> dict[str, dict[str, Any]]:
     """读取 MAA 导出的个人干员箱（含 UTF-8 BOM），返回已拥有干员的完整条目映射（含 elite/level/potential）。"""
     path = Path(box_path)
     if not path.exists():
@@ -469,7 +501,9 @@ class PrtsPlusClient:
         config_path: str | Path = DEFAULT_CONFIG_PATH,
     ) -> None:
         if stage_source not in VALID_STAGE_SOURCES:
-            raise ValueError(f"不支持的数据源 stage_source={stage_source!r}，可选: {VALID_STAGE_SOURCES}")
+            raise ValueError(
+                f"不支持的数据源 stage_source={stage_source!r}，可选: {VALID_STAGE_SOURCES}"
+            )
         self.base_url = base_url.rstrip("/")
         self.stage_source: StageSource = stage_source
         self._gamedata_dir = gamedata_dir
@@ -493,7 +527,9 @@ class PrtsPlusClient:
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         self.close()
 
-    def _get_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _get_json(
+        self, path: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         try:
             resp = self._client.get(path, params=params)
             resp.raise_for_status()
@@ -501,14 +537,18 @@ class PrtsPlusClient:
         except httpx2.HTTPError as ex:
             raise PrtsPlusError(f"请求 {self.base_url}{path} 失败: {ex}") from ex
         except ValueError as ex:
-            raise PrtsPlusError(f"解析 {self.base_url}{path} 响应 JSON 失败: {ex}") from ex
+            raise PrtsPlusError(
+                f"解析 {self.base_url}{path} 响应 JSON 失败: {ex}"
+            ) from ex
 
         if not isinstance(payload, dict):
             raise PrtsPlusError(f"接口 {path} 返回格式异常: 预期 JSON 对象")
         status_code = payload.get("status_code")
         if status_code is not None and int(status_code) != 200:
             msg = payload.get("message") or payload.get("data") or "未知错误"
-            raise PrtsPlusError(f"接口 {path} 返回错误 (status_code={status_code}): {msg}")
+            raise PrtsPlusError(
+                f"接口 {path} 返回错误 (status_code={status_code}): {msg}"
+            )
         return payload
 
     def get_levels(self, *, force_refresh: bool = False) -> list[StageRecord]:
@@ -593,7 +633,11 @@ class PrtsPlusClient:
         if stage_id:
             try:
                 matches = self.resolve_stage(stage_id, source=stage_source)
-                matches = [lv for lv in matches if lv.stage_id.lower() == stage_id.strip().lower()]
+                matches = [
+                    lv
+                    for lv in matches
+                    if lv.stage_id.lower() == stage_id.strip().lower()
+                ]
             except (StageNotFoundError, FileNotFoundError):
                 matches = []
             level = (
@@ -642,7 +686,9 @@ class PrtsPlusClient:
                 # 服务端返回了结果但全部不属于目标关卡，视为该 keyword 未被服务端索引
                 continue
             selected_data = data
-            verified_items = [it for it in matched if _difficulty_matches(it.difficulty, difficulty)]
+            verified_items = [
+                it for it in matched if _difficulty_matches(it.difficulty, difficulty)
+            ]
             if verified_items or kw == candidate_keywords[-1]:
                 break
 
@@ -694,9 +740,15 @@ class PrtsPlusClient:
         max_pages: int = 5,
     ) -> QueryResult:
         """多页自动翻页筛选作业概要列表（适用于 --owned-only / --difficulty / --strict-req / --no-mastery 过滤场景）。"""
-        owned_box = load_owned_operator_box(box_path) if (owned_only or strict_requirements) else None
+        owned_box = (
+            load_owned_operator_box(box_path)
+            if (owned_only or strict_requirements)
+            else None
+        )
         owned_names = set(owned_box.keys()) if owned_box is not None else None
-        need_wide = owned_only or strict_requirements or no_mastery or (difficulty is not None)
+        need_wide = (
+            owned_only or strict_requirements or no_mastery or (difficulty is not None)
+        )
         page_size = max(10, limit * 2) if need_wide else max(1, limit)
 
         chosen: list[CopilotSummary] = []
@@ -724,7 +776,10 @@ class PrtsPlusClient:
             for item in res.items:
                 if item.id in seen_ids or not item.available:
                     continue
-                if owned_names is not None and len(item.missing_from_box(owned_names)) > max_missing:
+                if (
+                    owned_names is not None
+                    and len(item.missing_from_box(owned_names)) > max_missing
+                ):
                     continue
                 if strict_requirements or no_mastery:
                     req_chk = item.check_requirements(owned_box or {})
@@ -850,18 +905,32 @@ def _print_summary_list(
     print(f"=== MAA 作业站检索结果: {res.stage.display_name} ===")
     if len(res.matched_stages) > 1:
         others = ", ".join(lv.display_name for lv in res.matched_stages[1:6])
-        more = f" ...（共 {len(res.matched_stages)} 个候选）" if len(res.matched_stages) > 6 else ""
-        print(f"[提示] 同时匹配到其他候选关卡（可用 --stage-id 精确指定）: {others}{more}")
-    print(f"总计: {res.total} | 当前第 {res.page} 页，展示 {len(res.items)} 条 | has_next={res.has_next}")
+        more = (
+            f" ...（共 {len(res.matched_stages)} 个候选）"
+            if len(res.matched_stages) > 6
+            else ""
+        )
+        print(
+            f"[提示] 同时匹配到其他候选关卡（可用 --stage-id 精确指定）: {others}{more}"
+        )
+    print(
+        f"总计: {res.total} | 当前第 {res.page} 页，展示 {len(res.items)} 条 | has_next={res.has_next}"
+    )
     if not res.items:
         print("（无符合条件的作业）")
         return
 
     for idx, it in enumerate(res.items, 1):
-        ops_str = "、".join(it.operator_names) if it.operator_names else "（无固定干员）"
+        ops_str = (
+            "、".join(it.operator_names) if it.operator_names else "（无固定干员）"
+        )
         grp_str = ""
         if it.groups:
-            gnames = [str(g.get("name") or "未命名组") for g in it.groups if isinstance(g, dict)]
+            gnames = [
+                str(g.get("name") or "未命名组")
+                for g in it.groups
+                if isinstance(g, dict)
+            ]
             grp_str = f" | 干员组: {'、'.join(gnames)}"
         print(
             f"\n[{idx}] {it.maa_code} | {it.title or '(无标题)'}\n"
@@ -871,7 +940,11 @@ def _print_summary_list(
         )
         if owned_names is not None and owned_box is not None:
             missing = it.missing_from_box(owned_names)
-            status = "全员已拥有" if not missing else f"缺少 {len(missing)} 项: {'、'.join(missing)}"
+            status = (
+                "全员已拥有"
+                if not missing
+                else f"缺少 {len(missing)} 项: {'、'.join(missing)}"
+            )
             print(f"    干员箱匹配: {status}")
             req_chk = it.check_requirements(owned_box)
             if req_chk.unmet or req_chk.unverified:
@@ -879,7 +952,9 @@ def _print_summary_list(
                 if req_chk.unmet:
                     parts.append(f"练度不达标: {'、'.join(req_chk.unmet)}")
                 if req_chk.unverified:
-                    parts.append(f"含技能/模组要求(干员箱无法核验): {'、'.join(req_chk.unverified)}")
+                    parts.append(
+                        f"含技能/模组要求(干员箱无法核验): {'、'.join(req_chk.unverified)}"
+                    )
                 print(f"    练度要求(requirements): {' | '.join(parts)}")
             else:
                 print("    练度要求(requirements): 无额外门槛或已全部达标")
@@ -894,7 +969,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         nargs="?",
         help="关卡代号、中文名或 stage_id（如 6-5、GT-3、MT-9、15-17、灰石剧场、main_06-05）",
     )
-    p.add_argument("--id", type=int, dest="copilot_id", help="直接按作业 ID 拉取单个完整作业（跳过关卡检索）")
+    p.add_argument(
+        "--id",
+        type=int,
+        dest="copilot_id",
+        help="直接按作业 ID 拉取单个完整作业（跳过关卡检索）",
+    )
     p.add_argument("--stage-id", help="直接指定规范 stage_id（跳过名称匹配）")
     p.add_argument(
         "--stage-source",
@@ -902,11 +982,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=DEFAULT_STAGE_SOURCE,
         help="关卡名称解析数据源：prts_plus（默认，MAA 作业站）或 local（本地 stage_table.json）",
     )
-    p.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="个人配置文件路径（--stage-source local 时生效）")
-    p.add_argument("--gamedata", default=None, help="覆盖本地 gamedata 根目录（--stage-source local 时生效）")
-    p.add_argument("--list-stages", action="store_true", help="仅列出匹配到的关卡候选信息")
+    p.add_argument(
+        "--config",
+        default=str(DEFAULT_CONFIG_PATH),
+        help="个人配置文件路径（--stage-source local 时生效）",
+    )
+    p.add_argument(
+        "--gamedata",
+        default=None,
+        help="覆盖本地 gamedata 根目录（--stage-source local 时生效）",
+    )
+    p.add_argument(
+        "--list-stages", action="store_true", help="仅列出匹配到的关卡候选信息"
+    )
     p.add_argument("--page", type=int, default=1, help="页码（默认 1）")
-    p.add_argument("--limit", type=int, default=10, help="返回/展示的作业数量上限（默认 10）")
+    p.add_argument(
+        "--limit", type=int, default=10, help="返回/展示的作业数量上限（默认 10）"
+    )
     p.add_argument(
         "--order-by",
         choices=VALID_ORDER_BY,
@@ -914,10 +1006,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="排序方式：hot（热度，默认）/ views（浏览量）/ id（最新）",
     )
     p.add_argument("--asc", action="store_true", help="升序排列（默认降序）")
-    p.add_argument("--include-op", action="append", default=[], help="必须包含的干员名（可重复指定）")
-    p.add_argument("--exclude-op", action="append", default=[], help="排除的干员名（可重复指定）")
+    p.add_argument(
+        "--include-op",
+        action="append",
+        default=[],
+        help="必须包含的干员名（可重复指定）",
+    )
+    p.add_argument(
+        "--exclude-op", action="append", default=[], help="排除的干员名（可重复指定）"
+    )
     p.add_argument("--doc", help="按标题/描述关键词过滤（如 单核、挂机）")
-    p.add_argument("--difficulty", type=int, choices=(1, 2, 3), help="按难度过滤：1=普通, 2=突袭, 3=普通+突袭")
+    p.add_argument(
+        "--difficulty",
+        type=int,
+        choices=(1, 2, 3),
+        help="按难度过滤：1=普通, 2=突袭, 3=普通+突袭",
+    )
     p.add_argument(
         "--owned-only",
         action="store_true",
@@ -959,7 +1063,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=str(DEFAULT_OUT_DIR),
         help="批量下载输出目录（默认 temp/prts_plus）",
     )
-    p.add_argument("--json", action="store_true", dest="as_json", help="以 JSON 格式输出结果")
+    p.add_argument(
+        "--json", action="store_true", dest="as_json", help="以 JSON 格式输出结果"
+    )
     return p
 
 
@@ -981,11 +1087,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 detail = client.get_copilot(args.copilot_id)
                 if args.out:
                     saved = save_homework(detail, args.out)
-                    print(f"[saved] {detail.maa_code} ({detail.stage_name}) -> {saved} ({len(detail.actions)} actions)")
+                    print(
+                        f"[saved] {detail.maa_code} ({detail.stage_name}) -> {saved} ({len(detail.actions)} actions)"
+                    )
                 elif args.as_json:
                     print(json.dumps(detail.copilot, ensure_ascii=False, indent=2))
                 else:
-                    out_name = f"{_safe_filename_part(detail.stage_name)}_{detail.id}.json"
+                    out_name = (
+                        f"{_safe_filename_part(detail.stage_name)}_{detail.id}.json"
+                    )
                     saved = save_homework(detail, Path(args.out_dir) / out_name)
                     print(
                         f"[saved] {detail.maa_code} | {detail.title or detail.stage_name} | "
@@ -1017,9 +1127,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
                     )
                 else:
-                    print(f"=== 匹配到 {len(levels)} 个关卡: {stage_query} (source={args.stage_source}) ===")
+                    print(
+                        f"=== 匹配到 {len(levels)} 个关卡: {stage_query} (source={args.stage_source}) ==="
+                    )
                     for lv in levels:
-                        print(f"  {lv.stage_id:24s} | {lv.cat_one} / {lv.cat_two} / {lv.cat_three} / {lv.name}")
+                        print(
+                            f"  {lv.stage_id:24s} | {lv.cat_one} / {lv.cat_two} / {lv.cat_three} / {lv.name}"
+                        )
                 return 0
 
             owned_box: dict[str, dict[str, Any]] | None = None
@@ -1047,7 +1161,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     box_path=args.box_file,
                 )
                 if not details:
-                    print(f"[prts_plus] 未找到符合条件的作业: {level.display_name}", file=sys.stderr)
+                    print(
+                        f"[prts_plus] 未找到符合条件的作业: {level.display_name}",
+                        file=sys.stderr,
+                    )
                     return 2
 
                 saved_paths: list[str] = []
@@ -1055,7 +1172,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.out and len(details) == 1:
                         target = Path(args.out)
                     else:
-                        code_part = _safe_filename_part(level.clean_code or level.stage_id)
+                        code_part = _safe_filename_part(
+                            level.clean_code or level.stage_id
+                        )
                         target = Path(args.out_dir) / f"{code_part}_{detail.id}.json"
                     saved = save_homework(detail, target)
                     saved_paths.append(str(saved))
@@ -1071,10 +1190,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                             if req_chk.unmet or req_chk.unverified:
                                 parts: list[str] = []
                                 if req_chk.unmet:
-                                    parts.append(f"练度不达标: {'、'.join(req_chk.unmet)}")
+                                    parts.append(
+                                        f"练度不达标: {'、'.join(req_chk.unmet)}"
+                                    )
                                 if req_chk.unverified:
-                                    parts.append(f"含技能/模组要求(干员箱无法核验): {'、'.join(req_chk.unverified)}")
-                                print(f"    [提示] requirements 核验: {' | '.join(parts)}")
+                                    parts.append(
+                                        f"含技能/模组要求(干员箱无法核验): {'、'.join(req_chk.unverified)}"
+                                    )
+                                print(
+                                    f"    [提示] requirements 核验: {' | '.join(parts)}"
+                                )
                 if args.as_json:
                     print(
                         json.dumps(
@@ -1092,8 +1217,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                                         "uploader": d.uploader,
                                         "actions_count": len(d.actions),
                                         "path": p,
-                                        "requirements_unmet": d.check_requirements(owned_box).unmet if owned_box is not None else None,
-                                        "requirements_unverified": d.check_requirements(owned_box).unverified if owned_box is not None else None,
+                                        "requirements_unmet": d.check_requirements(
+                                            owned_box
+                                        ).unmet
+                                        if owned_box is not None
+                                        else None,
+                                        "requirements_unverified": d.check_requirements(
+                                            owned_box
+                                        ).unverified
+                                        if owned_box is not None
+                                        else None,
                                     }
                                     for d, p in zip(details, saved_paths)
                                 ],
@@ -1104,7 +1237,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                 return 0
 
-            if args.owned_only or args.difficulty is not None or args.strict_req or args.no_mastery:
+            if (
+                args.owned_only
+                or args.difficulty is not None
+                or args.strict_req
+                or args.no_mastery
+            ):
                 res = client.find_copilots(
                     stage_query,
                     limit=args.limit,
@@ -1163,9 +1301,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                                     "dislike": it.dislike,
                                     "rating_level": it.rating_level,
                                     "opers": it.operator_names,
-                                    "missing": it.missing_from_box(owned_names) if owned_names is not None else None,
-                                    "requirements_unmet": it.check_requirements(owned_box).unmet if owned_box is not None else None,
-                                    "requirements_unverified": it.check_requirements(owned_box).unverified if owned_box is not None else None,
+                                    "missing": it.missing_from_box(owned_names)
+                                    if owned_names is not None
+                                    else None,
+                                    "requirements_unmet": it.check_requirements(
+                                        owned_box
+                                    ).unmet
+                                    if owned_box is not None
+                                    else None,
+                                    "requirements_unverified": it.check_requirements(
+                                        owned_box
+                                    ).unverified
+                                    if owned_box is not None
+                                    else None,
                                 }
                                 for it in res.items
                             ],
