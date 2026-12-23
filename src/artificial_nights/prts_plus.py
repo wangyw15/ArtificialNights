@@ -23,6 +23,7 @@ from typing import Any
 import httpx2
 
 try:
+    from artificial_nights.stage_data import TEMP_MISC_DIR, stage_subdir
     from artificial_nights.stage_resolver import (
         DEFAULT_CONFIG_PATH,
         DEFAULT_PRTS_PLUS_BASE_URL,
@@ -37,6 +38,7 @@ try:
         resolve_stages,
     )
 except ImportError:
+    from stage_data import TEMP_MISC_DIR, stage_subdir
     from stage_resolver import (
         DEFAULT_CONFIG_PATH,
         DEFAULT_PRTS_PLUS_BASE_URL,
@@ -56,7 +58,7 @@ DEFAULT_STAGE_SOURCE: StageSource = "prts_plus"
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 DEFAULT_BOX_PATH = WORKSPACE / "user" / "Arknights_OperBox_Export.json"
-DEFAULT_OUT_DIR = WORKSPACE / "temp" / "prts_plus"
+DEFAULT_OUT_DIR = TEMP_MISC_DIR / "prts_plus"
 
 VALID_ORDER_BY = ("hot", "views", "id")
 
@@ -1060,8 +1062,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="单作业输出文件路径（下载 1 条或使用 --id 时生效）")
     p.add_argument(
         "--out-dir",
-        default=str(DEFAULT_OUT_DIR),
-        help="批量下载输出目录（默认 temp/prts_plus）",
+        default=None,
+        help="批量下载输出目录（默认自动归类至 temp/homework/<关卡名称>/prts_plus）",
     )
     p.add_argument(
         "--json", action="store_true", dest="as_json", help="以 JSON 格式输出结果"
@@ -1093,10 +1095,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 elif args.as_json:
                     print(json.dumps(detail.copilot, ensure_ascii=False, indent=2))
                 else:
+                    out_dir = (
+                        Path(args.out_dir)
+                        if args.out_dir
+                        else (
+                            stage_subdir(detail.stage_name, "prts_plus")
+                            if detail.stage_name
+                            else DEFAULT_OUT_DIR
+                        )
+                    )
                     out_name = (
                         f"{_safe_filename_part(detail.stage_name)}_{detail.id}.json"
                     )
-                    saved = save_homework(detail, Path(args.out_dir) / out_name)
+                    saved = save_homework(detail, out_dir / out_name)
                     print(
                         f"[saved] {detail.maa_code} | {detail.title or detail.stage_name} | "
                         f"作者: {detail.uploader} | 干员: {'、'.join(detail.operator_names)} | "
@@ -1168,6 +1179,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     return 2
 
                 saved_paths: list[str] = []
+                default_stage_out = stage_subdir(
+                    level.clean_code or level.name or level.stage_id, "prts_plus"
+                )
                 for idx, detail in enumerate(details):
                     if args.out and len(details) == 1:
                         target = Path(args.out)
@@ -1175,7 +1189,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         code_part = _safe_filename_part(
                             level.clean_code or level.stage_id
                         )
-                        target = Path(args.out_dir) / f"{code_part}_{detail.id}.json"
+                        out_dir = (
+                            Path(args.out_dir) if args.out_dir else default_stage_out
+                        )
+                        target = out_dir / f"{code_part}_{detail.id}.json"
                     saved = save_homework(detail, target)
                     saved_paths.append(str(saved))
                     if not args.as_json:

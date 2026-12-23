@@ -87,17 +87,17 @@ uv run python -B src/artificial_nights/prts_plus.py 6-5 --owned-only --download 
 # 环境自检（仅检查工作区内配置、干员箱与缓存状态）
 uv run python -B src/artificial_nights/extract_data.py --check-env
 
-# 同步个人干员箱缓存 + 提取指定关卡（含普通与突袭 #f#）至 temp/
+# 同步个人干员箱缓存 + 提取指定关卡（含普通与突袭 #f#）至 temp/homework/<关卡名称>/
 uv run python -B src/artificial_nights/extract_data.py --box --stage 6-5
 
 # 查看指定干员在当前练度下的详细技能数值与黑板参数
 uv run python -B src/artificial_nights/extract_data.py --core-bb 圣聆初雪 斩业星熊
 
 # 分析关卡波次时间轴、高流量咽喉与远程敌人安全位
-uv run python -B src/artificial_nights/analyze_stage.py temp/level_main_06-05.json temp/enemies_6_5.json
+uv run python -B src/artificial_nights/analyze_stage.py temp/homework/6-5
 
-# 批量校验 homework/ 下所有 MAA 作业的静态合规性
-uv run python -B src/artificial_nights/validate_homework.py
+# 批量校验 homework/ 下所有 MAA 作业的静态合规性（加 --auto-stage 自动关联 temp/homework/<关卡名称> 校验地图与预置装置）
+uv run python -B src/artificial_nights/validate_homework.py --auto-stage
 ```
 
 ---
@@ -116,7 +116,9 @@ ArtificialNights/
 ├── template/                       # 通用配置与 MAA 作业模板
 ├── user/                           # [已忽略] 个人配置、MAA 干员箱导出与解析缓存
 ├── homework/                       # [已忽略] 本地生成的 MAA 作业成品
-└── temp/                           # [已忽略] 单次关卡临时提取与仿真脚本
+└── temp/                           # [已忽略] 按关卡分类的临时提取数据与仿真脚本
+    ├── homework/<关卡名称>/        # 单关目录（level.json / enemies.json / meta.json / summary.md / scripts / prts_plus / misc）
+    └── misc/                       # 跨关卡通用临时文件
 ```
 
 ---
@@ -130,6 +132,7 @@ ArtificialNights/
 - `excel/range_table.json`
 - `excel/stage_table.json`
 - `excel/enemy_handbook_table.json`
+- `excel/gamedata_const.json`（可选，用于动态解析子职业伤害类型等全局常量）
 - `excel/campaign_table.json`（可选，仅剿灭关卡）
 - `levels/enemydata/enemy_database.json`
 - `levels/<levelId>.json`（对应主线、支线、剿灭或活动关卡）

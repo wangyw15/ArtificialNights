@@ -6,9 +6,10 @@ Step 1 通用数据提取工具（可复用）：
   1. --box           : 从 user/Arknights_OperBox_Export.json 重建 user/owned_operators_full.json 与 user/owned_operators_summary.txt
                        （内置 sha256 缓存检查，无变更自动跳过，可用 --force 强制刷新）
   2. --stage <query> : 按关卡 code（如 6-6）、stageId（如 main_06-06）或中文名（如 灰石剧场）提取普通+突袭(#f#)关卡数据、
-                       预置装置/特殊地块说明、MAA 坐标 ASCII 地图、完整敌方属性、已翻转 MAA 路线与波次，落盘至 temp/
+                       预置装置/特殊地块结构化元数据、MAA 坐标 ASCII 地图、完整敌方属性、已翻转 MAA 路线与波次，
+                       以固定文件名落盘至 temp/homework/<关卡名称>/（level.json、enemies.json、meta.json、summary.md）
   3. --core-bb <名...> : 从 user/owned_operators_full.json 快速打印指定干员的 Lv7/Lv4 技能 blackboard 详情
-  4. --upgrade <SPEC> : 计算假设升练度（如 "塞雷娅:E2Lv40,煌:E2Lv60"）后的精确属性、解锁天赋与技能，输出至 temp/upgrade_targets.json
+  4. --upgrade <SPEC> : 计算假设升练度（如 "塞雷娅:E2Lv40,煌:E2Lv60"）后的精确属性、解锁天赋与技能，输出至 temp/misc/upgrade_targets.json
 """
 
 import argparse
@@ -19,12 +20,34 @@ import re
 import sys
 
 try:
+    from artificial_nights.stage_data import (
+        STAGE_CM_LEVEL_FILENAME,
+        STAGE_ENEMIES_FILENAME,
+        STAGE_LEVEL_FILENAME,
+        STAGE_META_FILENAME,
+        STAGE_SUMMARY_FILENAME,
+        TEMP_MISC_DIR,
+        ensure_stage_dir,
+        format_rel_path,
+        sanitize_stage_dir_name,
+    )
     from artificial_nights.stage_resolver import (
         VALID_STAGE_SOURCES,
         StageNotFoundError,
         resolve_stages,
     )
 except ImportError:
+    from stage_data import (
+        STAGE_CM_LEVEL_FILENAME,
+        STAGE_ENEMIES_FILENAME,
+        STAGE_LEVEL_FILENAME,
+        STAGE_META_FILENAME,
+        STAGE_SUMMARY_FILENAME,
+        TEMP_MISC_DIR,
+        ensure_stage_dir,
+        format_rel_path,
+        sanitize_stage_dir_name,
+    )
     from stage_resolver import (
         VALID_STAGE_SOURCES,
         StageNotFoundError,
@@ -36,6 +59,7 @@ USER_DIR = os.path.join(WORKSPACE, "user")
 TEMP_DIR = os.path.join(WORKSPACE, "temp")
 DEFAULT_CONFIG = os.path.join(USER_DIR, "config.json")
 DEFAULT_BOX = os.path.join(USER_DIR, "Arknights_OperBox_Export.json")
+BOX_CACHE_SCHEMA_VERSION = 2
 
 
 def is_placeholder_path(path_str):
@@ -364,9 +388,113 @@ def is_box_cache_fresh(box_path):
     try:
         with open(cache_path, encoding="utf-8") as f:
             meta = json.load(f).get("source_meta", {})
-        return meta.get("box_sha256") == file_sha256(box_path)
+        return (
+            meta.get("box_sha256") == file_sha256(box_path)
+            and int(meta.get("schema_version") or 1) >= BOX_CACHE_SCHEMA_VERSION
+        )
     except Exception:
         return False
+
+
+def _collect_factions(cdata):
+    factions = set()
+    for k in ("nationId", "groupId", "teamId"):
+        v = cdata.get(k)
+        if v:
+            factions.add(v)
+    mp = cdata.get("mainPower")
+    if isinstance(mp, dict):
+        for k in ("nationId", "groupId", "teamId"):
+            if mp.get(k):
+                factions.add(mp[k])
+    for sp in cdata.get("subPower") or []:
+        if isinstance(sp, dict):
+            for k in ("nationId", "groupId", "teamId"):
+                if sp.get(k):
+                    factions.add(sp[k])
+    return sorted(factions)
+
+
+def _build_predefine_unit_meta(ckey, cdata, skill_table, range_table):
+    phases = cdata.get("phases") or []
+    phase = phases[-1] if phases else {}
+    kfs = phase.get("attributesKeyFrames") or []
+    raw_stats = kfs[-1].get("data", {}) if kfs else {}
+    range_id = phase.get("rangeId")
+    range_grids = get_range_grids(range_table, range_id)
+
+    talents_out = []
+    for t in cdata.get("talents") or []:
+        cands = t.get("candidates") or []
+        if not cands:
+            continue
+        best = cands[-1]
+        talents_out.append(
+            {
+                "name": best.get("name"),
+                "prefabKey": best.get("prefabKey"),
+                "desc": format_desc(best.get("description"), best.get("blackboard")),
+                "blackboard": best.get("blackboard") or [],
+                "rangeId": best.get("rangeId"),
+            }
+        )
+
+    skills_out = []
+    for si, sk in enumerate(cdata.get("skills") or [], start=1):
+        skid = sk.get("skillId")
+        sdata = skill_table.get(skid) if skid else None
+        if not sdata:
+            continue
+        levels = sdata.get("levels") or []
+        lv0 = levels[0] if levels else {}
+        sp0 = lv0.get("spData") or {}
+        sk_rng = lv0.get("rangeId") or range_id
+        skills_out.append(
+            {
+                "index": si,
+                "skillId": skid,
+                "name": lv0.get("name", ""),
+                "skillType": lv0.get("skillType"),
+                "spType": sp0.get("spType"),
+                "initSp": sp0.get("initSp"),
+                "spCost": sp0.get("spCost"),
+                "maxChargeTime": sp0.get("maxChargeTime"),
+                "increment": sp0.get("increment"),
+                "duration": lv0.get("duration"),
+                "rangeId": sk_rng,
+                "rangeGrids": get_range_grids(range_table, sk_rng),
+                "desc": format_desc(lv0.get("description"), lv0.get("blackboard")),
+                "blackboard": lv0.get("blackboard") or [],
+            }
+        )
+
+    return {
+        "id": ckey,
+        "name": cdata.get("name") or ckey,
+        "profession": cdata.get("profession"),
+        "subProfessionId": cdata.get("subProfessionId"),
+        "position": cdata.get("position"),
+        "description": strip_tags(cdata.get("description") or ""),
+        "rangeId": range_id,
+        "rangeGrids": range_grids,
+        "stats": {
+            k: raw_stats.get(k)
+            for k in (
+                "maxHp",
+                "atk",
+                "def",
+                "magicResistance",
+                "cost",
+                "blockCnt",
+                "baseAttackTime",
+                "attackSpeed",
+                "respawnTime",
+                "maxDeployCount",
+            )
+        },
+        "talents": talents_out,
+        "skills": skills_out,
+    }
 
 
 def apply_potentials(stats, cdata, pot):
@@ -425,6 +553,15 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
     )
     range_table = load_game_json(
         gamedata_dir, os.path.join("excel", "range_table.json")
+    )
+    range_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "range_table.json")
+    )
+    const_path = os.path.join(gamedata_dir, "excel", "gamedata_const.json")
+    gamedata_const = (
+        load_game_json(gamedata_dir, os.path.join("excel", "gamedata_const.json"))
+        if os.path.isfile(const_path)
+        else {}
     )
 
     owned = [op for op in box if op.get("own")]
@@ -549,6 +686,12 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
             "profession": cdata.get("profession"),
             "subProfessionId": cdata.get("subProfessionId"),
             "position": cdata.get("position"),
+            "nationId": cdata.get("nationId"),
+            "groupId": cdata.get("groupId"),
+            "teamId": cdata.get("teamId"),
+            "mainPower": cdata.get("mainPower"),
+            "subPower": cdata.get("subPower"),
+            "factions": _collect_factions(cdata),
             "tagList": cdata.get("tagList"),
             "trait": trait,
             "stats": {
@@ -630,11 +773,18 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
 
     out_obj = {
         "source_meta": {
+            "schema_version": BOX_CACHE_SCHEMA_VERSION,
             "box_file": os.path.basename(box_path),
             "box_mtime": os.path.getmtime(box_path),
             "box_sha256": file_sha256(box_path),
             "operator_count": len(full_ops),
             "token_count": len(tokens_out),
+        },
+        "game_const": {
+            "subProfessionDamageTypePairs": gamedata_const.get(
+                "subProfessionDamageTypePairs", {}
+            ),
+            "feverGameData": gamedata_const.get("feverGameData", {}),
         },
         "operators": full_ops,
         "tokens": tokens_out,
@@ -736,6 +886,365 @@ def tile_sym(t):
     return tk.replace("tile_", "")[:2].upper().ljust(2)
 
 
+def _clean_md_text(text):
+    return str(text or "").replace("\\n", "\n").replace("\r\n", "\n").strip()
+
+
+def _md_escape(text):
+    return _clean_md_text(text).replace("|", "\\|").replace("\n", "<br>")
+
+
+def render_stage_summary_markdown(
+    stage_dir_label,
+    query,
+    stages_meta_list,
+    level_entries,
+    all_enemies_parsed,
+    predefine_units,
+    tile_info_map,
+    camp_entries=None,
+):
+    """生成高可读性的 Markdown 关卡摘要（写入 temp/homework/<关卡名称>/summary.md）。"""
+    camp_entries = camp_entries or {}
+    md = [
+        f"# 关卡摘要：{stage_dir_label}",
+        "",
+        f"- **查询输入**：`{query}`",
+        f"- **匹配条目**：{len(stages_meta_list)} 个",
+        "",
+    ]
+
+    if stages_meta_list:
+        md.append("## 关卡条目")
+        md.append("")
+        md.append(
+            "| stageId | code | 名称 | 难度 | 类型 | 推荐等级 | levelId | hardStagedId |"
+        )
+        md.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+        desc_notes = []
+        for s in stages_meta_list:
+            sid = s.get("stageId") or "-"
+            code = s.get("code") or "-"
+            name = _md_escape(s.get("name") or "-")
+            diff = s.get("difficulty") or "-"
+            stype = s.get("stageType") or "-"
+            dlv = _md_escape(s.get("dangerLevel") or "-")
+            lid = s.get("levelId") or "-"
+            hsid = s.get("hardStagedId") or "-"
+            md.append(
+                f"| `{sid}` | `{code}` | {name} | `{diff}` | `{stype}` | {dlv} | `{lid}` | "
+                f"{f'`{hsid}`' if hsid != '-' else '-'} |"
+            )
+            if s.get("description"):
+                desc_notes.append((sid, s.get("difficulty"), s["description"]))
+        if desc_notes:
+            md.append("")
+            for sid, diff, desc in desc_notes:
+                label = "突袭/附加说明" if diff == "FOUR_STAR" else "关卡说明"
+                clean_d = " / ".join(
+                    line.strip()
+                    for line in _clean_md_text(desc).splitlines()
+                    if line.strip()
+                )
+                md.append(f"> **{label}（`{sid}`）**：{clean_d}")
+        if camp_entries:
+            md.append("")
+            md.append("### 剿灭配置（CampaignTable）")
+            md.append("")
+            for sid, cdata in camp_entries.items():
+                md.append(f"- **`{sid}`**：`{json.dumps(cdata, ensure_ascii=False)}`")
+        md.append("")
+
+    for entry in level_entries:
+        fname = entry["file"]
+        lid = entry.get("level_id") or fname
+        lv = entry["lv"]
+        enemies_parsed = entry.get("enemies") or all_enemies_parsed
+
+        md.append("---")
+        md.append("")
+        md.append(f"## 地图与波次：`{fname}`（`{lid}`）")
+        md.append("")
+
+        opts = lv.get("options") or {}
+        md.append("### 基础参数（Options）")
+        md.append("")
+        md.append("| 初始费用 | 费用回复间隔 | 最大部署数 | 生命点 | 移速倍率 |")
+        md.append("| :---: | :---: | :---: | :---: | :---: |")
+        md.append(
+            f"| {opts.get('initialCost')} | {opts.get('costIncreaseTime')}s | "
+            f"{opts.get('characterLimit')} | {opts.get('maxLifePoint')} | {opts.get('moveMultiplier')} |"
+        )
+        extra_opts = {
+            k: v
+            for k, v in opts.items()
+            if k
+            not in (
+                "initialCost",
+                "costIncreaseTime",
+                "characterLimit",
+                "maxLifePoint",
+                "moveMultiplier",
+            )
+            and v not in (None, False, 0, "")
+        }
+        if extra_opts:
+            md.append("")
+            md.append(f"- 其他选项：`{json.dumps(extra_opts, ensure_ascii=False)}`")
+        md.append("")
+
+        has_ext = any(
+            lv.get(f) for f in ("runes", "globalBuffs", "extraRoutes", "branches")
+        )
+        if has_ext:
+            md.append("### 词条与扩展配置（Runes / GlobalBuffs / Branches）")
+            md.append("")
+            for field in ("runes", "globalBuffs", "extraRoutes", "branches"):
+                if lv.get(field):
+                    md.append(f"#### `{field}`")
+                    md.append("")
+                    md.append("```json")
+                    md.append(json.dumps(lv[field], ensure_ascii=False, indent=2))
+                    md.append("```")
+                    md.append("")
+
+        map_data = lv["mapData"]
+        grid = map_data["map"]
+        tiles = map_data["tiles"]
+        rows, cols = len(grid), len(grid[0])
+
+        def to_maa(pos):
+            return (pos["col"], (rows - 1) - pos["row"])
+
+        pre = lv.get("predefines") or {}
+        pre_rows = []
+        used_pre_keys = []
+        for bucket in ("characterCards", "tokenCards", "characterInsts", "tokenInsts"):
+            for item in pre.get(bucket) or []:
+                pos = item.get("position")
+                inst = item.get("inst") or {}
+                ck = inst.get("characterKey") or "-"
+                if ck != "-" and ck not in used_pre_keys:
+                    used_pre_keys.append(ck)
+                pos_s = str(to_maa(pos)) if pos is not None else "-"
+                dir_s = item.get("direction") or "-"
+                extra_s = []
+                if "initialCnt" in item:
+                    extra_s.append(f"initialCnt={item.get('initialCnt')}")
+                if item.get("hidden"):
+                    extra_s.append("hidden=True")
+                pre_rows.append(
+                    (
+                        bucket,
+                        item.get("alias") or "-",
+                        ck,
+                        (predefine_units.get(ck) or {}).get("name") or "-",
+                        pos_s,
+                        dir_s,
+                        ", ".join(extra_s) or "-",
+                    )
+                )
+
+        if pre_rows or used_pre_keys:
+            md.append("### 预置单位与装置（Predefines）")
+            md.append("")
+            if pre_rows:
+                md.append(
+                    "| 类别 | alias | characterKey | 名称 | MAA 坐标 | 朝向 | 附加标记 |"
+                )
+                md.append("| :--- | :--- | :--- | :--- | :---: | :---: | :--- |")
+                for row in pre_rows:
+                    md.append(
+                        f"| `{row[0]}` | `{row[1]}` | `{row[2]}` | {_md_escape(row[3])} | "
+                        f"`{row[4]}` | `{row[5]}` | {_md_escape(row[6])} |"
+                    )
+                md.append("")
+            if used_pre_keys:
+                md.append("#### 预置单位数值与技能")
+                md.append("")
+                for ck in used_pre_keys:
+                    u = predefine_units.get(ck)
+                    if not u:
+                        continue
+                    st = u.get("stats") or {}
+                    desc_part = f"：{u['description']}" if u.get("description") else ""
+                    md.append(f"- **`{u.get('name')}`（`{ck}`）**{desc_part}")
+                    md.append(
+                        f"  - 面板：`HP={st.get('maxHp')}, ATK={st.get('atk')}, DEF={st.get('def')}, "
+                        f"RES={st.get('magicResistance')}, Cost={st.get('cost')}, Blk={st.get('blockCnt')}, "
+                        f"rangeId={u.get('rangeId')}`"
+                    )
+                    for sk in u.get("skills") or []:
+                        md.append(
+                            f"  - 技能 `[{sk.get('name')}]`（`{sk.get('skillId')}` / `{sk.get('skillType')}`）："
+                            f"{sk.get('desc') or '-'} "
+                            f"(`initSp={sk.get('initSp')}, spCost={sk.get('spCost')}, dur={sk.get('duration')}s, "
+                            f"rangeId={sk.get('rangeId')}, bb={json.dumps(sk.get('blackboard'), ensure_ascii=False)}`)"
+                        )
+                md.append("")
+
+        md.append(
+            f"### 地图布局（{cols} × {rows}，MAA 坐标 `x=0..{cols - 1}`, `y=0..{rows - 1}`）"
+        )
+        md.append("")
+        md.append("```text")
+        md.append("    " + " ".join(f"{x:2d}" for x in range(cols)))
+        for y in range(rows):
+            md.append(
+                f"y={y:2d} "
+                + " ".join(tile_sym(tiles[grid[y][x]]) for x in range(cols))
+            )
+        md.append("```")
+        md.append("")
+
+        tile_summary = {}
+        used_tile_keys = set()
+        for y in range(rows):
+            for x in range(cols):
+                t = tiles[grid[y][x]]
+                tk = t.get("tileKey")
+                used_tile_keys.add(tk)
+                key = (
+                    tk,
+                    t.get("buildableType"),
+                    t.get("passableMask"),
+                    t.get("heightType"),
+                    json.dumps(t.get("blackboard"), ensure_ascii=False),
+                )
+                tile_summary.setdefault(key, []).append((x, y))
+
+        md.append("#### 地块统计")
+        md.append("")
+        md.append(
+            "| tileKey | buildableType | passableMask | heightType | 数量 | 坐标列表 |"
+        )
+        md.append("| :--- | :---: | :---: | :---: | :---: | :--- |")
+        for (tk, bt, pm, ht, bb_s), coords in tile_summary.items():
+            bb_note = f" *(bb: `{bb_s}`)*" if bb_s not in ("null", "[]") else ""
+            coords_s = ", ".join(f"({x},{y})" for x, y in coords)
+            md.append(
+                f"| `{tk}`{bb_note} | `{bt}` | `{pm}` | `{ht}` | {len(coords)} | `{coords_s}` |"
+            )
+        md.append("")
+
+        special_tiles = [
+            (tk, tile_info_map[tk])
+            for tk in sorted(used_tile_keys)
+            if tk in tile_info_map and tile_info_map[tk].get("description")
+        ]
+        if special_tiles:
+            md.append("#### 特殊地块说明（TileInfo）")
+            md.append("")
+            for tk, tinfo in special_tiles:
+                md.append(
+                    f"- **`{tk}`（{tinfo.get('name') or '-'}）**：{tinfo.get('description')}"
+                )
+            md.append("")
+
+        md.append(f"### 敌方单位（共 {len(enemies_parsed)} 种）")
+        md.append("")
+        md.append(
+            "| ID | 名称 | Lv | 级别 | 移动 | 攻击 | 伤害 | 射程 | HP | ATK | DEF | RES | 移速 | 攻速 | 重量 | 扣血 |"
+        )
+        md.append(
+            "| :--- | :--- | :-: | :--- | :---: | :---: | :---: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |"
+        )
+        enemy_notes = []
+        for ek, ed in enemies_parsed.items():
+            at = ed.get("attrs") or {}
+            dmg_s = "/".join(ed.get("damageType") or []) or "-"
+            md.append(
+                f"| `{ek}` | {_md_escape(ed.get('name'))} | {ed.get('level', 0)} | "
+                f"`{ed.get('levelType')}` | `{ed.get('motion')}` | `{ed.get('applyWay')}` | "
+                f"`{dmg_s}` | {ed.get('rangeRadius')} | {at.get('maxHp')} | {at.get('atk')} | "
+                f"{at.get('def')} | {at.get('magicResistance')} | {at.get('moveSpeed')} | "
+                f"{at.get('baseAttackTime')} | {at.get('massLevel')} | {ed.get('lifePointReduce', 1)} |"
+            )
+            notes = []
+            if at.get("hpRecoveryPerSec"):
+                notes.append(f"自回血：`{at['hpRecoveryPerSec']}/s`")
+            if ed.get("notCountInTotal"):
+                notes.append("不计入击杀总数")
+            if ed.get("ability"):
+                notes.append(f"能力：{ed['ability']}")
+            if ed.get("abilityList"):
+                notes.append(f"特性：{'；'.join(ed['abilityList'])}")
+            if ed.get("desc"):
+                notes.append(f"描述：{ed['desc']}")
+            if ed.get("talentBlackboard"):
+                notes.append(
+                    f"`talentBlackboard`：`{json.dumps(ed['talentBlackboard'], ensure_ascii=False)}`"
+                )
+            if ed.get("skills"):
+                notes.append(
+                    f"`skills`：`{json.dumps(ed['skills'], ensure_ascii=False)}`"
+                )
+            if ed.get("spData"):
+                notes.append(
+                    f"`spData`：`{json.dumps(ed['spData'], ensure_ascii=False)}`"
+                )
+            if notes:
+                enemy_notes.append((ek, ed.get("name"), notes))
+        md.append("")
+        if enemy_notes:
+            md.append("#### 敌方机制详情")
+            md.append("")
+            for ek, ename, notes in enemy_notes:
+                md.append(f"- **`{ename}`（`{ek}`）**")
+                for nt in notes:
+                    md.append(f"  - {nt}")
+            md.append("")
+
+        md.append("### 敌人路线（已转换为 MAA `(x, y)` 坐标）")
+        md.append("")
+        for idx, r in enumerate(lv.get("routes", [])):
+            if not r or r.get("motionMode") == "E_NUM":
+                continue
+            sp = to_maa(r["startPosition"])
+            ep = to_maa(r["endPosition"])
+            cps = []
+            for cp in r.get("checkpoints") or []:
+                t = cp["type"]
+                if t == "MOVE":
+                    cps.append(f"MOVE{to_maa(cp['position'])}")
+                elif t == "WAIT_FOR_SECONDS":
+                    cps.append(f"WAIT({cp['time']}s)")
+                elif t == "DISAPPEAR":
+                    cps.append("DISAPPEAR")
+                elif t == "APPEAR_AT_POS":
+                    cps.append(f"APPEAR{to_maa(cp['position'])}")
+                else:
+                    cps.append(f"{t}{to_maa(cp['position'])}(t={cp.get('time', 0)})")
+            chain = " -> ".join([f"START{sp}", *cps, f"END{ep}"])
+            md.append(f"- **R{idx}** `[{r.get('motionMode')}]`：`{chain}`")
+        md.append("")
+
+        md.append("### 波次明细（Waves）")
+        md.append("")
+        for wi, w in enumerate(lv.get("waves", [])):
+            md.append(
+                f"#### Wave {wi}（`preDelay={w.get('preDelay')}`, `postDelay={w.get('postDelay')}`, "
+                f"`maxTimeWaitingForNextWave={w.get('maxTimeWaitingForNextWave')}`）"
+            )
+            md.append("")
+            for fi, frag in enumerate(w.get("fragments", [])):
+                md.append(f"- **Fragment {fi}**（`preDelay={frag.get('preDelay')}`）")
+                for ai, act in enumerate(frag.get("actions", [])):
+                    atype = act.get("actionType")
+                    key = act.get("key")
+                    ename = (enemies_parsed.get(key) or {}).get("name")
+                    key_lbl = f"`{key}`（{ename}）" if ename else f"`{key}`"
+                    md.append(
+                        f"  - `#{ai}` `{atype}` {key_lbl} × **{act.get('count')}** | "
+                        f"`pre={act.get('preDelay')}s`, `itv={act.get('interval')}s`, "
+                        f"`R{act.get('routeIndex')}`, `blockFrag={act.get('blockFragment')}`, "
+                        f"`dontBlockWave={act.get('dontBlockWave')}`"
+                    )
+            md.append("")
+
+    return "\n".join(md).rstrip() + "\n"
+
+
 def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
     os.makedirs(TEMP_DIR, exist_ok=True)
     stage_table = load_game_json(
@@ -752,6 +1261,9 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
     )
     skill_table = load_game_json(
         gamedata_dir, os.path.join("excel", "skill_table.json")
+    )
+    range_table = load_game_json(
+        gamedata_dir, os.path.join("excel", "range_table.json")
     )
 
     camp_path = os.path.join(gamedata_dir, "excel", "campaign_table.json")
@@ -803,138 +1315,96 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
                 matches.append((cid, stages_map[cid]))
                 matched_ids.add(cid)
 
-    safe_slug = slug or re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff]+", "_", query.strip()).strip(
-        "_"
+    primary_sid, primary_s = matches[0]
+    stage_dir_label = (
+        sanitize_stage_dir_name(slug)
+        if slug
+        else sanitize_stage_dir_name(
+            primary_s.get("code") or primary_s.get("name") or primary_sid or query
+        )
     )
-    lines = [f"=== Stage Query: {query} (matched {len(matches)} entries) ==="]
+    stage_root = ensure_stage_dir(stage_dir_label, base_temp=TEMP_DIR)["root"]
+
     level_ids = []
+    stages_meta_list = []
+    camp_entries = {}
     for sid, s in matches:
-        lines.append(
-            f"stageId={sid} | code={s.get('code')} | name={s.get('name')} | "
-            f"difficulty={s.get('difficulty')} | stageType={s.get('stageType')} | levelId={s.get('levelId')} | "
-            f"dangerLevel={s.get('dangerLevel')} | hardStagedId={s.get('hardStagedId')} | "
-            f"description={strip_tags(s.get('description', ''))}"
+        stages_meta_list.append(
+            {
+                "stageId": sid,
+                "code": s.get("code"),
+                "name": s.get("name"),
+                "difficulty": s.get("difficulty"),
+                "stageType": s.get("stageType"),
+                "levelId": s.get("levelId"),
+                "hardStagedId": s.get("hardStagedId"),
+                "dangerLevel": s.get("dangerLevel"),
+                "description": strip_tags(s.get("description", "")),
+            }
         )
         if camp_table and sid in camp_table.get("campaigns", {}):
-            lines.append(
-                "  CampaignTable: "
-                + json.dumps(camp_table["campaigns"][sid], ensure_ascii=False)
-            )
+            camp_entries[sid] = camp_table["campaigns"][sid]
         lid = s.get("levelId")
         if lid and lid not in level_ids:
             level_ids.append(lid)
 
     all_enemies_parsed = {}
     exported_levels = []
+    level_entries = []
+    predefine_units = {}
+    all_used_tile_info = {}
+
     for lid in level_ids:
         full = os.path.join(gamedata_dir, "levels", lid.lower() + ".json")
         if not os.path.exists(full):
-            lines.append(f"MISSING LEVEL FILE: {full}")
+            print(f"[stage] WARN: missing level file: {full}", file=sys.stderr)
             continue
         with open(full, encoding="utf-8") as f:
             lv = json.load(f)
 
-        out_json_name = os.path.basename(lid.lower()) + ".json"
-        out_json_path = os.path.join(TEMP_DIR, out_json_name)
+        exp_idx = len(exported_levels)
+        if exp_idx == 0:
+            out_json_name = STAGE_LEVEL_FILENAME
+        elif exp_idx == 1:
+            out_json_name = STAGE_CM_LEVEL_FILENAME
+        else:
+            out_json_name = f"level_{exp_idx + 1}.json"
+        out_json_path = str(stage_root / out_json_name)
         with open(out_json_path, "w", encoding="utf-8") as f:
             json.dump(lv, f, ensure_ascii=False, indent=2)
-        exported_levels.append(out_json_path)
+        exported_levels.append((out_json_name, lid, out_json_path))
 
-        lines.append(
-            f"\n================ LEVEL {out_json_name} ({lid}) ================"
-        )
-        lines.append(
-            "Options: " + json.dumps(lv.get("options", {}), ensure_ascii=False)
-        )
-        for field in ("runes", "globalBuffs", "extraRoutes", "branches"):
-            if lv.get(field):
-                lines.append(f"{field}: " + json.dumps(lv[field], ensure_ascii=False))
-
-        md = lv["mapData"]
-        grid = md["map"]
-        tiles = md["tiles"]
+        md_map = lv["mapData"]
+        grid = md_map["map"]
+        tiles = md_map["tiles"]
         rows, cols = len(grid), len(grid[0])
 
-        def to_maa(pos):
-            return (pos["col"], (rows - 1) - pos["row"])
+        pre = lv.get("predefines") or {}
+        for bucket in ("characterInsts", "tokenInsts", "characterCards", "tokenCards"):
+            for item in pre.get(bucket) or []:
+                ck = (item.get("inst") or {}).get("characterKey")
+                if ck and ck not in predefine_units and ck in char_table:
+                    predefine_units[ck] = _build_predefine_unit_meta(
+                        ck, char_table[ck], skill_table, range_table
+                    )
 
-        if lv.get("predefines"):
-            pre = lv["predefines"]
-            lines.append("Predefines (raw): " + json.dumps(pre, ensure_ascii=False))
-            seen_keys = set()
-            for bucket in (
-                "characterInsts",
-                "tokenInsts",
-                "characterCards",
-                "tokenCards",
-            ):
-                for item in pre.get(bucket) or []:
-                    pos = item.get("position")
-                    inst = item.get("inst") or {}
-                    ck = inst.get("characterKey")
-                    if pos is not None:
-                        lines.append(
-                            f"  [{bucket}] alias={item.get('alias')} key={ck} MAA_pos={to_maa(pos)} dir={item.get('direction')}"
-                        )
-                    if ck and ck not in seen_keys and ck in char_table:
-                        seen_keys.add(ck)
-                        c = char_table[ck]
-                        lines.append(
-                            f"  [Predefine Unit {ck}] name={c.get('name')} desc={strip_tags(c.get('description', ''))}"
-                        )
-                        if c.get("phases"):
-                            p = c["phases"][-1]
-                            lines.append(
-                                f"    attrs={p.get('attributesKeyFrames', [{}])[-1].get('data')} rangeId={p.get('rangeId')}"
-                            )
-                        for sk in c.get("skills") or []:
-                            skid = sk.get("skillId")
-                            if skid and skid in skill_table:
-                                lv0 = skill_table[skid]["levels"][0]
-                                lines.append(
-                                    f"    skill [{lv0.get('name')}] ({skid}): {strip_tags(lv0.get('description', ''))} "
-                                    f"sp={lv0.get('spData')} dur={lv0.get('duration')} bb={lv0.get('blackboard')}"
-                                )
-
-        lines.append(
-            f"\nMap dimensions: {cols} cols (x: 0..{cols - 1}) x {rows} rows (y: 0..{rows - 1})"
-        )
-        tile_summary = {}
         used_tile_keys = set()
         for y in range(rows):
             for x in range(cols):
-                t = tiles[grid[y][x]]
-                tk = t.get("tileKey")
-                used_tile_keys.add(tk)
-                key = (
-                    tk,
-                    t.get("buildableType"),
-                    t.get("passableMask"),
-                    t.get("heightType"),
-                    json.dumps(t.get("blackboard"), ensure_ascii=False),
-                )
-                tile_summary.setdefault(key, []).append((x, y))
-
-        lines.append("\nTile types:")
-        for k, coords in tile_summary.items():
-            lines.append(f"  {k}: count={len(coords)} coords={coords}")
-
-        tile_desc_lines = [
-            f"  {tk}: name={tile_info[tk].get('name')} | desc={strip_tags(tile_info[tk].get('description', ''))}"
-            for tk in sorted(used_tile_keys)
-            if tk in tile_info and tile_info[tk].get("description")
-        ]
-        if tile_desc_lines:
-            lines.append("\nSpecial TileInfo:")
-            lines.extend(tile_desc_lines)
-
-        lines.append(f"\nASCII Map (MAA coords x=0..{cols - 1}, y=0..{rows - 1}):")
-        lines.append("    " + " ".join(f"{x:2d}" for x in range(cols)))
-        for y in range(rows):
-            lines.append(
-                f"y={y:2d} "
-                + " ".join(tile_sym(tiles[grid[y][x]]) for x in range(cols))
-            )
+                tk = tiles[grid[y][x]].get("tileKey")
+                if tk:
+                    used_tile_keys.add(tk)
+                    if tk in tile_info:
+                        all_used_tile_info[tk] = {
+                            "tileKey": tk,
+                            "name": tile_info[tk].get("name"),
+                            "description": strip_tags(
+                                tile_info[tk].get("description", "")
+                            ),
+                            "isFunctional": bool(
+                                tile_info[tk].get("isFunctional", False)
+                            ),
+                        }
 
         enemies_parsed = {}
         for ref in lv.get("enemyDbRefs", []):
@@ -945,86 +1415,82 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
                 enemy_db, handbook_data, eid, elv, ref.get("overwrittenData")
             )
 
-        # Catch summoned/derivative enemy IDs referenced inside level json
         raw_str = json.dumps(lv, ensure_ascii=False)
         for extra_eid in sorted(set(re.findall(r"enemy_\d+_[a-zA-Z0-9_]+", raw_str))):
             if extra_eid not in enemies_parsed and extra_eid in enemy_db:
                 enemies_parsed[extra_eid] = resolve_enemy(
                     enemy_db, handbook_data, extra_eid, 0, None
                 )
-
-        lines.append(f"\nEnemies in stage ({len(enemies_parsed)}):")
-        for ek, ed in enemies_parsed.items():
-            lines.append(
-                f"  [{ek}] (lv={ed['level']}) {ed['name']} | levelType={ed['levelType']} | "
-                f"motion={ed['motion']} | applyWay={ed['applyWay']} | dmgType={ed['damageType']} | "
-                f"rangeRadius={ed['rangeRadius']} | lp={ed['lifePointReduce']} | notCount={ed['notCountInTotal']}"
-            )
-            lines.append(f"    Attrs: {json.dumps(ed['attrs'], ensure_ascii=False)}")
-            if ed["ability"]:
-                lines.append(f"    Ability: {ed['ability']}")
-            if ed["abilityList"]:
-                lines.append(f"    AbilityList: {' ; '.join(ed['abilityList'])}")
-            if ed["desc"]:
-                lines.append(f"    Desc: {ed['desc']}")
-            if ed["talentBlackboard"]:
-                lines.append(
-                    f"    TalentBB: {json.dumps(ed['talentBlackboard'], ensure_ascii=False)}"
-                )
-            if ed["skills"]:
-                lines.append(
-                    f"    Skills: {json.dumps(ed['skills'], ensure_ascii=False)}"
+        if used_tile_keys & {"tile_sleep_road", "tile_sleep_wall"}:
+            for slp_eid in ("enemy_10092_hlslp", "enemy_10092_hlslp_3"):
+                if slp_eid not in enemies_parsed and slp_eid in enemy_db:
+                    enemies_parsed[slp_eid] = resolve_enemy(
+                        enemy_db, handbook_data, slp_eid, 0, None
+                    )
+        for extra_ck in sorted(
+            set(re.findall(r"(?:trap|token)_\d+_[a-zA-Z0-9_]+", raw_str))
+        ):
+            if extra_ck not in predefine_units and extra_ck in char_table:
+                predefine_units[extra_ck] = _build_predefine_unit_meta(
+                    extra_ck, char_table[extra_ck], skill_table, range_table
                 )
 
         all_enemies_parsed.update(enemies_parsed)
+        level_entries.append(
+            {
+                "file": out_json_name,
+                "level_id": lid,
+                "lv": lv,
+                "enemies": enemies_parsed,
+            }
+        )
 
-        lines.append("\nRoutes (ALREADY CONVERTED TO MAA (x, y)):")
-        for idx, r in enumerate(lv.get("routes", [])):
-            if not r or r.get("motionMode") == "E_NUM":
-                continue
-            sp = to_maa(r["startPosition"])
-            ep = to_maa(r["endPosition"])
-            cps = []
-            for cp in r.get("checkpoints") or []:
-                t = cp["type"]
-                if t == "MOVE":
-                    cps.append(f"MOVE{to_maa(cp['position'])}")
-                elif t == "WAIT_FOR_SECONDS":
-                    cps.append(f"WAIT({cp['time']}s)")
-                elif t == "DISAPPEAR":
-                    cps.append("DISAPPEAR")
-                elif t == "APPEAR_AT_POS":
-                    cps.append(f"APPEAR{to_maa(cp['position'])}")
-                else:
-                    cps.append(f"{t}{to_maa(cp['position'])}(t={cp.get('time', 0)})")
-            lines.append(
-                f"  R{idx:2d} [{r.get('motionMode')}]: START{sp} -> {' -> '.join(cps)} -> END{ep}"
-            )
+    if len(exported_levels) <= 1:
+        stale_cm = stage_root / STAGE_CM_LEVEL_FILENAME
+        if stale_cm.is_file():
+            stale_cm.unlink()
 
-        lines.append("\nWaves:")
-        for wi, w in enumerate(lv.get("waves", [])):
-            lines.append(
-                f"  Wave {wi}: preDelay={w.get('preDelay')} postDelay={w.get('postDelay')} "
-                f"maxTimeWaitingForNextWave={w.get('maxTimeWaitingForNextWave')}"
-            )
-            for fi, frag in enumerate(w.get("fragments", [])):
-                lines.append(f"    Fragment {fi}: preDelay={frag.get('preDelay')}")
-                for ai, act in enumerate(frag.get("actions", [])):
-                    lines.append(
-                        f"      Action {ai}: type={act.get('actionType')} key={act.get('key')} "
-                        f"count={act.get('count')} preDelay={act.get('preDelay')} interval={act.get('interval')} "
-                        f"routeIndex={act.get('routeIndex')} blockFragment={act.get('blockFragment')} "
-                        f"dontBlockWave={act.get('dontBlockWave')}"
-                    )
+    enemies_path = str(stage_root / STAGE_ENEMIES_FILENAME)
+    meta_path = str(stage_root / STAGE_META_FILENAME)
+    summary_path = str(stage_root / STAGE_SUMMARY_FILENAME)
 
-    enemies_path = os.path.join(TEMP_DIR, f"enemies_{safe_slug}.json")
-    summary_path = os.path.join(TEMP_DIR, f"stage_{safe_slug}_summary.txt")
+    stage_meta = {
+        "schema_version": 2,
+        "stage_dir": stage_dir_label,
+        "query": query,
+        "stages": stages_meta_list,
+        "level_file": exported_levels[0][0] if exported_levels else None,
+        "cm_level_file": exported_levels[1][0] if len(exported_levels) > 1 else None,
+        "levels": [{"file": fn, "levelId": lid} for fn, lid, _ in exported_levels],
+        "enemies_file": STAGE_ENEMIES_FILENAME,
+        "summary_file": STAGE_SUMMARY_FILENAME,
+        "tile_info": all_used_tile_info,
+        "predefine_units": predefine_units,
+    }
+    summary_md = render_stage_summary_markdown(
+        stage_dir_label=stage_dir_label,
+        query=query,
+        stages_meta_list=stages_meta_list,
+        level_entries=level_entries,
+        all_enemies_parsed=all_enemies_parsed,
+        predefine_units=predefine_units,
+        tile_info_map=all_used_tile_info,
+        camp_entries=camp_entries,
+    )
+
     with open(enemies_path, "w", encoding="utf-8") as f:
         json.dump(all_enemies_parsed, f, ensure_ascii=False, indent=2)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(stage_meta, f, ensure_ascii=False, indent=2)
     with open(summary_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        f.write(summary_md)
+
     print(
-        f"[stage] Wrote {summary_path} ({len(lines)} lines), {enemies_path} ({len(all_enemies_parsed)} enemies), levels={exported_levels}"
+        f"[stage] Stage dir: {format_rel_path(stage_root)}\n"
+        f"  levels ({len(exported_levels)}): {[format_rel_path(p) for _, _, p in exported_levels]}\n"
+        f"  enemies ({len(all_enemies_parsed)}): {format_rel_path(enemies_path)}\n"
+        f"  meta ({len(predefine_units)} units, {len(all_used_tile_info)} tiles): {format_rel_path(meta_path)}\n"
+        f"  summary ({len(summary_md.splitlines())} lines): {format_rel_path(summary_path)}"
     )
 
 
@@ -1168,10 +1634,11 @@ def extract_upgrade_targets(gamedata_dir, box_path, spec_str):
             f"  {name.strip()} {key}: HP={stats['maxHp']} ATK={stats['atk']} DEF={stats['def']} RES={stats['magicResistance']} Cost={stats['cost']} Blk={stats['blockCnt']}"
         )
 
-    out_path = os.path.join(TEMP_DIR, "upgrade_targets.json")
+    os.makedirs(TEMP_MISC_DIR, exist_ok=True)
+    out_path = str(TEMP_MISC_DIR / "upgrade_targets.json")
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
-    print(f"[upgrade] Wrote {out_path}")
+    print(f"[upgrade] Wrote {format_rel_path(out_path)}")
 
 
 def main():
@@ -1201,7 +1668,10 @@ def main():
     p.add_argument(
         "--force", action="store_true", help="强制重建 user/owned_operators_full.json"
     )
-    p.add_argument("--stage", help="按 code/stageId/中文名 提取关卡（含突袭）至 temp/")
+    p.add_argument(
+        "--stage",
+        help="按 code/stageId/中文名 提取关卡（含突袭）至 temp/homework/<关卡名称>/",
+    )
     p.add_argument(
         "--stage-source",
         choices=VALID_STAGE_SOURCES,

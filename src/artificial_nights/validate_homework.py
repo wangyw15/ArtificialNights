@@ -6,10 +6,10 @@ Step 4 通用 MAA 作业静态合规校验工具（可复用）：
   2. 必填元数据字段（stage_name、minimum_required、difficulty）
   3. 编队合法性（<= 12 人、无重复、全员已在最新 user/Arknights_OperBox_Export.json 中拥有、所选技能已解锁）
   4. requirements 练度要求校验（核对精英/等级/潜能是否超出个人干员箱，并提示干员箱无法核验的技能等级与模组门槛）
-  5. skill_usage 与 SkillUsage / 显式 Skill 避坑规范（AUTO/PASSIVE 必为 0、禁止对 skill_usage=1 手动干员再写显式 Skill）
-  6. 操作序列与地图校验（若提供 --level / --cm-level）：
-     - 自动识别关卡 predefines.tokenCards 预置装置（如爆破装置不计入长期占格/部署上限，仍校验坐标与禁格）
-     - 合法 type/direction、坐标在边界内、buildableType 与干员 position 匹配
+  5. skill_usage 与 SkillUsage / 显式 Skill 避坑规范（AUTO/PASSIVE 必为 0、切换形态技能提示、禁止对 skill_usage=1 手动干员再写显式 Skill）
+  6. 操作序列与地图校验（提供 --stage-dir 或 --level / --cm-level，或启用 --auto-stage 自动定位 temp/homework/<关卡名称>）：
+     - 自动从 meta.json 动态识别关卡全部 predefines.tokenCards / tokenInsts（无硬编码装置名单）
+     - 合法 type/direction、坐标在边界内、buildableType 与干员/装置 position 匹配、避开突袭 global_forbid_location 禁格
      - 无重复部署/重叠占位、同屏人数不超过普通与突袭双上限
      - 撤退对象必在场、费用条件不建议三位数（>=100）、结尾为 SkillDaemon
 """
@@ -19,6 +19,33 @@ import glob
 import json
 import os
 import sys
+
+try:
+    from artificial_nights.stage_data import (
+        STAGE_META_FILENAME,
+        discover_stage_dir_assets,
+        discover_stage_enemies,
+        discover_stage_meta,
+        infer_trap_deploy_meta,
+        load_stage_meta,
+        parse_forbidden_tiles,
+        resolve_stage_token_cards,
+        resolve_stage_token_insts,
+        stage_homework_dir,
+    )
+except ImportError:
+    from stage_data import (
+        STAGE_META_FILENAME,
+        discover_stage_dir_assets,
+        discover_stage_enemies,
+        discover_stage_meta,
+        infer_trap_deploy_meta,
+        load_stage_meta,
+        parse_forbidden_tiles,
+        resolve_stage_token_cards,
+        resolve_stage_token_insts,
+        stage_homework_dir,
+    )
 
 WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 USER_DIR = os.path.join(WORKSPACE, "user")
@@ -48,58 +75,6 @@ VALID_ACTION_TYPES = {
     "重置全局计时器",
 }
 VALID_DIRS = {"Left", "Right", "Up", "Down", "None", "左", "右", "上", "下", "无"}
-
-# 常见关卡预置可部署装置（predefines.tokenCards）静态元数据：
-# instant_consume=True 表示部署后立即生效自爆/消失，不长期占用地块与部署上限
-STAGE_TOKEN_CARDS = {
-    "trap_045_dublst": {
-        "name": "爆破装置",
-        "position": "MELEE",
-        "instant_consume": True,
-    },
-    "trap_001_crate": {"name": "障碍物", "position": "MELEE", "instant_consume": False},
-    "trap_002_emp": {"name": "干扰地雷", "position": "MELEE", "instant_consume": True},
-    "trap_005_sensor": {
-        "name": "侦测器",
-        "position": "MELEE",
-        "instant_consume": False,
-    },
-    "trap_006_antidr": {
-        "name": "防空符文",
-        "position": "RANGED",
-        "instant_consume": False,
-    },
-    "trap_007_ballis": {"name": "弩炮", "position": "MELEE", "instant_consume": False},
-    "trap_008_farm": {
-        "name": "源石祭坛",
-        "position": "MELEE",
-        "instant_consume": False,
-    },
-    "trap_011_ore": {"name": "源石矿脉", "position": "MELEE", "instant_consume": False},
-    "trap_012_mine": {"name": "地雷", "position": "MELEE", "instant_consume": True},
-    "trap_013_trub": {
-        "name": "干扰装置",
-        "position": "MELEE",
-        "instant_consume": False,
-    },
-    "trap_020_roadblock": {
-        "name": "路障",
-        "position": "MELEE",
-        "instant_consume": False,
-    },
-    "trap_032_mound": {"name": "土石堆", "position": "MELEE", "instant_consume": False},
-    "trap_080_garage": {
-        "name": "便携补给站",
-        "position": "MELEE",
-        "instant_consume": False,
-    },
-    "trap_238_hlice": {
-        "name": "冰淇淋机",
-        "position": "MELEE",
-        "instant_consume": False,
-    },
-}
-STAGE_TOKEN_BY_NAME = {v["name"]: {"key": k, **v} for k, v in STAGE_TOKEN_CARDS.items()}
 
 
 def _validate_oper_requirements(nm, req, owned, errors, warnings, prefix=""):
@@ -184,7 +159,28 @@ def _validate_oper_requirements(nm, req, owned, errors, warnings, prefix=""):
         )
 
 
-def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
+def _is_mode_switch_skill(sk):
+    if not isinstance(sk, dict):
+        return False
+    if sk.get("skillType") != "MANUAL":
+        return False
+    dur = sk.get("duration_lv7")
+    if dur is None or float(dur) >= 0.0:
+        return False
+    desc = str(sk.get("desc_lv7") or "")
+    return "切换" in desc
+
+
+def validate_one(
+    json_path,
+    box,
+    ops_full,
+    level_path=None,
+    cm_level_path=None,
+    stage_meta_path=None,
+    stage_dir=None,
+    auto_stage=False,
+):
     errors = []
     warnings = []
 
@@ -194,7 +190,8 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
     except Exception as ex:
         return [f"JSON parse failed: {ex}"], warnings, {}
 
-    if not hw.get("stage_name"):
+    stage_name = hw.get("stage_name")
+    if not stage_name:
         errors.append("Missing or empty stage_name")
     if hw.get("minimum_required") != "v6.7.0":
         warnings.append(
@@ -202,6 +199,47 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
         )
     if hw.get("difficulty") not in (0, 1, 2, 3):
         errors.append(f"Invalid difficulty: {hw.get('difficulty')!r}")
+
+    # Auto-discover stage assets from --stage-dir or temp/homework/<stage_name>
+    eff_stage_dir = stage_dir
+    if eff_stage_dir is None and auto_stage and stage_name and not level_path:
+        cand_dir = stage_homework_dir(stage_name)
+        if cand_dir.is_dir():
+            eff_stage_dir = str(cand_dir)
+
+    enemies_path = None
+    if eff_stage_dir:
+        assets = discover_stage_dir_assets(eff_stage_dir)
+        if not level_path and assets["normal_level"]:
+            level_path = str(assets["normal_level"])
+        if not cm_level_path and assets["cm_level"]:
+            cm_level_path = str(assets["cm_level"])
+        if not stage_meta_path and assets["stage_meta"]:
+            stage_meta_path = str(assets["stage_meta"])
+        if assets["enemies"]:
+            enemies_path = str(assets["enemies"])
+
+    if not stage_meta_path and level_path:
+        found_meta = discover_stage_meta(level_path)
+        if found_meta:
+            stage_meta_path = str(found_meta)
+    if not stage_meta_path and stage_name:
+        cand_meta = stage_homework_dir(stage_name) / STAGE_META_FILENAME
+        if cand_meta.is_file():
+            stage_meta_path = str(cand_meta)
+    if not enemies_path and level_path:
+        found_enemies = discover_stage_enemies(level_path)
+        if found_enemies:
+            enemies_path = str(found_enemies)
+
+    stage_meta = load_stage_meta(stage_meta_path)
+    enemies_data = None
+    if enemies_path and os.path.isfile(enemies_path):
+        try:
+            with open(enemies_path, encoding="utf-8") as f:
+                enemies_data = json.load(f)
+        except Exception:
+            enemies_data = None
 
     opers = hw.get("opers") or []
     if len(opers) > 12:
@@ -247,9 +285,10 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             errors.append(
                 f"Oper {nm} S{sk_i} is {sk.get('skillType')} but skill_usage={su} (MUST be 0)"
             )
-        if nm == "丰川祥子" and sk_i == 2 and su != 0:
+        if _is_mode_switch_skill(sk) and su != 0:
             warnings.append(
-                f"丰川祥子 S2 skill_usage={su}; if keeping default Piano mode, use 0"
+                f"Oper {nm} S{sk_i} [{sk.get('name', '')}] is a mode-switch skill with skill_usage={su}; "
+                "if keeping the default initial mode, use skill_usage=0"
             )
 
     groups = hw.get("groups") or []
@@ -294,34 +333,19 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
     cols = len(grid[0]) if grid else None
     strict_limit = min((lim for _, lim in char_limits), default=None)
 
-    # Parse global_forbid_location runes (Unity (row,col) -> MAA (col, rows-1-row))
-    forbidden_tiles = set()
+    # Dynamically parse global_forbid_location runes (both string and int difficultyMask)
     diff = hw.get("difficulty", 3)
-    if rows is not None:
-        import re
+    forbidden_tiles = (
+        parse_forbidden_tiles([lv, lv_cm], rows, diff=diff)
+        if rows is not None
+        else set()
+    )
 
-        for src_lv in (lv, lv_cm):
-            if not src_lv:
-                continue
-            for rune in src_lv.get("runes") or []:
-                if rune.get("key") != "global_forbid_location":
-                    continue
-                mask = rune.get("difficultyMask", "ALL")
-                if mask == "FOUR_STAR" and diff not in (2, 3):
-                    continue
-                if mask == "NORMAL" and diff not in (1, 3):
-                    continue
-                for bb in rune.get("blackboard") or []:
-                    if bb.get("key") == "location" and bb.get("valueStr"):
-                        for rm in re.finditer(
-                            r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", bb["valueStr"]
-                        ):
-                            r_u, c_u = int(rm.group(1)), int(rm.group(2))
-                            forbidden_tiles.add((c_u, (rows - 1) - r_u))
+    # Dynamically parse predefined tokenCards & sleeping manual tokenInsts from stage_meta
+    sleeping_manual_devices = {}  # (x, y) -> {"key", "name", "wake_sp"}
+    stage_token_cards = {}
+    has_unresolved_token_cards = False
 
-    # Parse sleep tiles, predefined sleeping Caretakers (act42side), and predefined tokenCards
-    sleeping_caretakers = set()
-    stage_token_cards = {}  # display_name -> {"key", "name", "position", "instant_consume", "initial_cnt"}
     if lv and rows is not None:
         sleep_tiles = {
             (x, y)
@@ -330,29 +354,55 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             if tiles[grid[y][x]].get("tileKey")
             in ("tile_sleep_road", "tile_sleep_wall")
         }
-        pre = lv.get("predefines") or {}
-        for tk in pre.get("tokenInsts") or []:
-            if (tk.get("inst") or {}).get(
-                "characterKey"
-            ) == "trap_237_hlnpcb" and not tk.get("hidden", False):
-                p = tk["position"]
-                pt = (int(p["col"]), (rows - 1) - int(p["row"]))
-                if pt in sleep_tiles:
-                    sleeping_caretakers.add(pt)
-        for tc in pre.get("tokenCards") or []:
-            ck = (tc.get("inst") or {}).get("characterKey")
-            if ck in STAGE_TOKEN_CARDS:
-                meta = STAGE_TOKEN_CARDS[ck]
-                cnt = int(tc.get("initialCnt", 1) or 1)
-                cur = stage_token_cards.get(meta["name"])
-                if cur is None:
-                    stage_token_cards[meta["name"]] = {
-                        "key": ck,
-                        **meta,
-                        "initial_cnt": cnt,
-                    }
+        slp3_sp = int(
+            (
+                (enemies_data or {}).get("enemy_10092_hlslp_3", {}).get("spData") or {}
+            ).get("maxSp")
+            or 40
+        )
+        for inst in resolve_stage_token_insts(lv, stage_meta):
+            if inst["hidden"] or inst["pos"] not in sleep_tiles:
+                continue
+            ask = inst.get("active_skill") or {}
+            is_manual = (ask.get("skillType") == "MANUAL") or (
+                not ask and inst["key"] == "trap_237_hlnpcb"
+            )
+            if is_manual:
+                sleeping_manual_devices[inst["pos"]] = {
+                    "key": inst["key"],
+                    "name": inst["name"],
+                    "wake_sp": slp3_sp,
+                }
+
+        for src_lv in (lv, lv_cm):
+            if not src_lv:
+                continue
+            resolved_cards = resolve_stage_token_cards(src_lv, stage_meta)
+            for tname, tmeta in resolved_cards.items():
+                if not tmeta.get("from_stage_meta"):
+                    has_unresolved_token_cards = True
+                if tname not in stage_token_cards:
+                    stage_token_cards[tname] = dict(tmeta)
                 else:
-                    cur["initial_cnt"] += cnt
+                    stage_token_cards[tname]["initial_cnt"] = max(
+                        stage_token_cards[tname].get("initial_cnt", 0),
+                        tmeta.get("initial_cnt", 0),
+                    )
+        # Also allow looking up unresolved token cards by characterKey
+        token_cards_by_key = {
+            m["key"]: m for m in stage_token_cards.values() if m.get("key")
+        }
+    else:
+        token_cards_by_key = {}
+
+    # When no level_path is provided, fall back to predefine_units in stage_meta (if given)
+    stage_meta_by_name = {}
+    if lv is None and stage_meta:
+        for ck, u in (stage_meta.get("predefine_units") or {}).items():
+            nm = u.get("name")
+            if nm:
+                dmeta = infer_trap_deploy_meta(ck, u)
+                stage_meta_by_name[nm] = {"key": ck, "name": nm, **dmeta}
 
     actions = hw.get("actions") or []
     if not actions:
@@ -378,12 +428,20 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
             if nm in stage_token_cards:
                 is_stage_token = True
                 token_meta = stage_token_cards[nm]
-            elif lv is None and nm in STAGE_TOKEN_BY_NAME:
+            elif nm in token_cards_by_key:
                 is_stage_token = True
-                token_meta = STAGE_TOKEN_BY_NAME[nm]
+                token_meta = token_cards_by_key[nm]
+            elif lv is None and nm in stage_meta_by_name:
+                is_stage_token = True
+                token_meta = stage_meta_by_name[nm]
 
             if not is_stage_token and nm not in oper_names and nm not in group_names:
-                errors.append(f"Action {idx}: Deploy {nm!r} not in opers")
+                hint = (
+                    " (stage has tokenCards without meta.json; re-run extract_data.py --stage)"
+                    if has_unresolved_token_cards
+                    else ""
+                )
+                errors.append(f"Action {idx}: Deploy {nm!r} not in opers{hint}")
             loc = act.get("location")
             d = act.get("direction")
             if d not in VALID_DIRS:
@@ -405,9 +463,14 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                 else:
                     tile = tiles[grid[y][x]]
                     bt = tile["buildableType"]
-                    if pos_req and bt != pos_req and bt != "ALL":
+                    if pos_req in ("MELEE", "RANGED"):
+                        if bt != pos_req and bt != "ALL":
+                            errors.append(
+                                f"Action {idx}: {nm} ({pos_req}) cannot deploy on ({x},{y}) {tile['tileKey']} ({bt})"
+                            )
+                    elif is_stage_token and bt == "NONE":
                         errors.append(
-                            f"Action {idx}: {nm} ({pos_req}) cannot deploy on ({x},{y}) {tile['tileKey']} ({bt})"
+                            f"Action {idx}: stage token {nm} cannot deploy on non-buildable ({x},{y}) {tile['tileKey']} ({bt})"
                         )
                     if (x, y) in forbidden_tiles:
                         errors.append(
@@ -419,13 +482,11 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                 )
             if is_stage_token and token_meta:
                 token_card_used[nm] = token_card_used.get(nm, 0) + 1
-                if (
-                    "initial_cnt" in token_meta
-                    and token_card_used[nm] > token_meta["initial_cnt"]
-                ):
+                init_cnt = int(token_meta.get("initial_cnt", 0) or 0)
+                if init_cnt > 0 and token_card_used[nm] > init_cnt:
                     errors.append(
                         f"Action {idx}: stage tokenCard {nm!r} deployed {token_card_used[nm]} times "
-                        f"(initialCnt={token_meta['initial_cnt']})"
+                        f"(initialCnt={init_cnt})"
                     )
                 if not token_meta.get("instant_consume", False):
                     on_field[f"{nm}#{token_card_used[nm]}"] = (x, y)
@@ -466,10 +527,11 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
                         errors.append(
                             f"Action {idx}: Skill location ({sx},{sy}) out of bounds for {cols}x{rows}"
                         )
-                    if (sx, sy) in sleeping_caretakers:
+                    if (sx, sy) in sleeping_manual_devices:
+                        dev = sleeping_manual_devices[(sx, sy)]
                         warnings.append(
-                            f"Action {idx}: Skill at ({sx},{sy}) targets a sleeping trap_237_hlnpcb "
-                            "(never wakes naturally; ensure awake allies hit/heal it 40 times before this action or MAA will stall)"
+                            f"Action {idx}: Skill at ({sx},{sy}) targets sleeping device {dev['name']} ({dev['key']}) "
+                            f"(never wakes naturally; ensure awake allies hit/heal it {dev['wake_sp']} times before this action or MAA will stall)"
                         )
         elif t in ("SkillUsage", "技能用法"):
             nm = act.get("name")
@@ -502,7 +564,7 @@ def validate_one(json_path, box, ops_full, level_path=None, cm_level_path=None):
         warnings.append(f"Last action is {actions[-1].get('type')!r}, not SkillDaemon")
 
     stats = {
-        "stage": hw.get("stage_name"),
+        "stage": stage_name,
         "difficulty": hw.get("difficulty"),
         "opers": len(opers),
         "actions": len(actions),
@@ -519,10 +581,23 @@ def main():
         "target", nargs="?", help="作业 JSON 路径或目录（默认校验 homework/*.json）"
     )
     p.add_argument(
-        "--level", help="普通关 level_*.json 路径（启用坐标/地块/部署上限校验）"
+        "--stage-dir",
+        help="关卡目录（如 temp/homework/9-12），自动发现 level.json、meta.json 与 enemies.json",
     )
     p.add_argument(
-        "--cm-level", help="突袭关 level_*.json 路径（同时校核突袭部署上限）"
+        "--auto-stage",
+        action="store_true",
+        help="根据每个作业的 stage_name 自动尝试从 temp/homework/<stage_name> 加载地图与元数据校验",
+    )
+    p.add_argument(
+        "--level", help="普通关 level.json 路径（启用坐标/地块/部署上限校验）"
+    )
+    p.add_argument(
+        "--cm-level", help="突袭关 level_cm.json 路径（同时校核突袭部署上限）"
+    )
+    p.add_argument(
+        "--stage-meta",
+        help="关卡 meta.json 路径（省略时自动从 --level / --stage-dir 同目录发现）",
     )
     p.add_argument(
         "--box", default=DEFAULT_BOX, help="user/Arknights_OperBox_Export.json 路径"
@@ -564,7 +639,14 @@ def main():
     any_err = False
     for fp in files:
         errs, warns, st = validate_one(
-            fp, box, ops_full, level_path=args.level, cm_level_path=args.cm_level
+            fp,
+            box,
+            ops_full,
+            level_path=args.level,
+            cm_level_path=args.cm_level,
+            stage_meta_path=args.stage_meta,
+            stage_dir=args.stage_dir,
+            auto_stage=args.auto_stage,
         )
         lim_s = f"/{st['limit']}" if st.get("limit") is not None else ""
         status = "PASS" if not errs else "FAIL"

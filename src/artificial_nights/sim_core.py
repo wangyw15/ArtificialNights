@@ -3,11 +3,13 @@
 Step 3 通用离散时间战斗仿真引擎与严格 MAA SkillDaemon 执行器（可复用核心库）
 
 设计目标：
-- 从 user/owned_operators_full.json + temp/level_*.json + temp/enemies_*.json 直接加载真实数据。
-- 内置 20+ 高频核心干员（含 2025/2026 新干员与异格干员）的精确数值与机制模型。
+- 从 user/owned_operators_full.json + temp/homework/<关卡名称>/{level.json,enemies.json,meta.json} 直接加载真实数据。
+- 动态解析预置装置（meta.json）、干员阵营（factions）、子职业伤害类型（gamedata_const）、
+  干员天赋 blackboard、敌方技能/天赋机制与标准突袭词条（runes），避免遇新关卡频繁改核心代码。
+- 内置 20+ 高频核心干员（含 2025/2026 新干员与异格干员）的精确机制模型，其余干员由通用分支引擎仿真。
 - 直接解析标准 MAA 作业 JSON，严格模拟 SkillDaemon 盲开（skill_usage=1 满费即开 + click_delay）
   以及操作延迟（action_lag）与寻路平局分歧（prefer_right）。
-- 支持 enemy_modifier 回调与 stat_overrides，便于各关快速接入突袭词条（runes）或升练度消融实验。
+- 支持 enemy_modifier 回调与 stat_overrides，便于各关快速接入特殊 Boss/活动机制或升练度消融实验。
 """
 
 import copy
@@ -16,15 +18,42 @@ import math
 import os
 from collections import deque
 
+try:
+    from artificial_nights.stage_data import (
+        discover_stage_dir_assets,
+        discover_stage_enemies,
+        discover_stage_meta,
+        load_stage_meta,
+        op_has_faction,
+        parse_forbidden_tiles,
+        resolve_stage_token_cards,
+        resolve_stage_token_insts,
+        rotate_range_grids,
+        rune_matches_difficulty,
+    )
+except ImportError:
+    from stage_data import (
+        discover_stage_dir_assets,
+        discover_stage_enemies,
+        discover_stage_meta,
+        load_stage_meta,
+        op_has_faction,
+        parse_forbidden_tiles,
+        resolve_stage_token_cards,
+        resolve_stage_token_insts,
+        rotate_range_grids,
+        rune_matches_difficulty,
+    )
+
 WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_OPS_DB = os.path.join(WORKSPACE, "user", "owned_operators_full.json")
 
-RHODES_ISLAND_OPS = {
+# 仅在旧版 v1 干员缓存缺少 factions/nationId 字段时的兜底名单；新版缓存优先通过 op_has_faction(data, "rhodes") 动态判定
+_LEGACY_RHODES_ISLAND_OPS = {
     "阿米娅",
     "凯尔希·思衡托",
     "煌",
     "迷迭香",
-    "艾雅法拉",
     "白面鸮",
     "末药",
     "桃金娘",
@@ -37,6 +66,27 @@ RHODES_ISLAND_OPS = {
     "芙蓉",
     "斑点",
     "史尔特尔",
+    "予愿安洁莉娜",
+}
+RHODES_ISLAND_OPS = _LEGACY_RHODES_ISLAND_OPS
+
+# 仅在旧版 v1 干员缓存缺少 game_const.subProfessionDamageTypePairs 时的兜底集合
+_LEGACY_ARTS_SUBPROFS = {
+    "slower",
+    "artsfghter",
+    "mystic",
+    "chain",
+    "phalanx",
+    "splashcaster",
+    "blastcaster",
+    "corecaster",
+    "funnel",
+    "primcaster",
+    "soulcaster",
+    "underminer",
+    "blessing",
+    "summoner",
+    "ritualist",
 }
 
 # 已内置专属精细逻辑的预设干员；其他所有干员自动按 subProfessionId + blackboard 通用引擎仿真
@@ -69,154 +119,8 @@ SPECIALIZED_OPS = {
     "斑点",
 }
 
-# 常见关卡预置可部署装置（predefines.tokenCards）基础数值表，免除各关临时脚本重复手工注入
-KNOWN_STAGE_TOKENS = {
-    "trap_045_dublst": {
-        "name": "爆破装置",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 100,
-        "atk": 2000,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": True,
-    },
-    "trap_001_crate": {
-        "name": "障碍物",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 5000,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": False,
-    },
-    "trap_002_emp": {
-        "name": "干扰地雷",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 100,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": True,
-    },
-    "trap_005_sensor": {
-        "name": "侦测器",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 1000,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": False,
-    },
-    "trap_006_antidr": {
-        "name": "防空符文",
-        "position": "RANGED",
-        "cost": 5,
-        "maxHp": 1000,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": False,
-    },
-    "trap_012_mine": {
-        "name": "地雷",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 100,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": True,
-    },
-    "trap_020_roadblock": {
-        "name": "路障",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 5000,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": False,
-    },
-    "trap_032_mound": {
-        "name": "土石堆",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 5000,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": False,
-    },
-    "trap_080_garage": {
-        "name": "便携补给站",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 2000,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": False,
-    },
-    "trap_238_hlice": {
-        "name": "冰淇淋机",
-        "position": "MELEE",
-        "cost": 5,
-        "maxHp": 2000,
-        "atk": 0,
-        "def": 0,
-        "blockCnt": 0,
-        "instant_consume": False,
-    },
-}
 
-
-def _make_stage_token_entry(ckey, meta):
-    return {
-        "id": ckey,
-        "name": meta["name"],
-        "profession": "TOKEN",
-        "subProfessionId": "token",
-        "position": meta["position"],
-        "elite": 0,
-        "level": 1,
-        "potential": 1,
-        "instant_consume": bool(meta.get("instant_consume", False)),
-        "stats": {
-            "maxHp": float(meta.get("maxHp", 100)),
-            "atk": float(meta.get("atk", 0)),
-            "def": float(meta.get("def", 0)),
-            "magicResistance": 0.0,
-            "cost": float(meta.get("cost", 5)),
-            "blockCnt": int(meta.get("blockCnt", 0)),
-            "baseAttackTime": 1.0,
-            "attackSpeed": 100.0,
-        },
-        "rangeGrids": [(0, 0), (1, 0)],
-        "skills": [
-            {
-                "index": 1,
-                "unlocked": True,
-                "skillType": "PASSIVE",
-                "spType": "8",
-                "initSp_lv7": 0,
-                "spCost_lv7": 0,
-                "duration_lv7": 0.0,
-                "blackboard_lv7": [],
-                "initSp_lv4": 0,
-                "spCost_lv4": 0,
-                "duration_lv4": 0.0,
-                "blackboard_lv4": [],
-                "rangeGrids": [(0, 0), (1, 0)],
-            }
-        ],
-    }
-
-
-def load_ops_db(path=DEFAULT_OPS_DB):
+def load_ops_db_with_const(path=DEFAULT_OPS_DB):
     if not os.path.exists(path):
         raise FileNotFoundError(
             f"未找到个人干员解析缓存 {path}。首次使用请先运行 "
@@ -224,7 +128,51 @@ def load_ops_db(path=DEFAULT_OPS_DB):
         )
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    return {o["name"]: o for o in data["operators"]}
+    ops_map = {o["name"]: o for o in data["operators"]}
+    game_const = data.get("game_const") or {}
+    return ops_map, game_const
+
+
+def load_ops_db(path=DEFAULT_OPS_DB):
+    ops_map, _ = load_ops_db_with_const(path)
+    return ops_map
+
+
+def _is_rhodes_island(op_data):
+    if not isinstance(op_data, dict):
+        return False
+    if "factions" in op_data or "nationId" in op_data or "mainPower" in op_data:
+        return op_has_faction(op_data, "rhodes")
+    return op_data.get("name") in _LEGACY_RHODES_ISLAND_OPS
+
+
+def _bb_lookup(bb_list, key, default=None):
+    for item in bb_list or []:
+        if item.get("key") == key and item.get("value") is not None:
+            return float(item["value"])
+    return default
+
+
+def _op_talent_bb(op_data, key, default=None, talent_idx=None):
+    talents = (op_data or {}).get("talents") or []
+    if talent_idx is not None:
+        if 0 <= talent_idx < len(talents):
+            val = _bb_lookup(talents[talent_idx].get("blackboard"), key, None)
+            if val is not None:
+                return val
+        return default
+    for tl in talents:
+        val = _bb_lookup(tl.get("blackboard"), key, None)
+        if val is not None:
+            return val
+    return default
+
+
+def _op_has_talent_key(op_data, key):
+    for tl in (op_data or {}).get("talents") or []:
+        if _bb_lookup(tl.get("blackboard"), key, None) is not None:
+            return True
+    return False
 
 
 def phys_dmg(atk, edef):
@@ -238,12 +186,54 @@ def arts_dmg(atk, eres):
 class StageContext:
     """封装单关地图、地块、敌方数据与寻路几何，供仿真多次复用。"""
 
-    def __init__(self, level_path, enemies_path, ops_db=None):
+    def __init__(
+        self, level_path, enemies_path=None, ops_db=None, stage_meta_path=None
+    ):
+        if os.path.isdir(level_path):
+            assets = discover_stage_dir_assets(level_path)
+            if not assets["normal_level"]:
+                raise FileNotFoundError(f"未在目录 {level_path} 中找到 level.json")
+            level_path = str(assets["normal_level"])
+            if enemies_path is None and assets["enemies"]:
+                enemies_path = str(assets["enemies"])
+            if stage_meta_path is None and assets["stage_meta"]:
+                stage_meta_path = str(assets["stage_meta"])
+
+        if enemies_path is None:
+            auto_e = discover_stage_enemies(level_path)
+            if auto_e is None:
+                raise FileNotFoundError(
+                    f"未指定 enemies_path 且未能从 {level_path} 同目录自动发现 enemies.json"
+                )
+            enemies_path = str(auto_e)
+
+        if stage_meta_path is None:
+            auto_m = discover_stage_meta(level_path)
+            if auto_m is not None:
+                stage_meta_path = str(auto_m)
+
+        self.level_path = str(level_path)
+        self.enemies_path = str(enemies_path)
+        self.stage_meta_path = str(stage_meta_path) if stage_meta_path else None
+        self.stage_meta = load_stage_meta(stage_meta_path)
+
         with open(level_path, encoding="utf-8") as f:
             self.lv = json.load(f)
         with open(enemies_path, encoding="utf-8") as f:
             self.edb = json.load(f)
-        self.ops_db = ops_db if ops_db is not None else load_ops_db()
+        if ops_db is not None:
+            self.ops_db = ops_db
+            self.game_const = {}
+            if os.path.isfile(DEFAULT_OPS_DB):
+                try:
+                    _, self.game_const = load_ops_db_with_const(DEFAULT_OPS_DB)
+                except Exception:
+                    self.game_const = {}
+        else:
+            self.ops_db, self.game_const = load_ops_db_with_const(DEFAULT_OPS_DB)
+        self.sub_prof_dmg_types = (
+            self.game_const.get("subProfessionDamageTypePairs") or {}
+        )
 
         self.grid = self.lv["mapData"]["map"]
         self.tiles = self.lv["mapData"]["tiles"]
@@ -294,12 +284,85 @@ class StageContext:
                         if k in inf and bb.get("value") is not None:
                             inf[k] = float(bb["value"])
                     self.infection_tiles[(x, y)] = inf
-        self.stage_tokens = {}
-        for tc in (self.lv.get("predefines") or {}).get("tokenCards") or []:
-            ck = (tc.get("inst") or {}).get("characterKey")
-            if ck in KNOWN_STAGE_TOKENS:
-                meta = KNOWN_STAGE_TOKENS[ck]
-                self.stage_tokens[meta["name"]] = _make_stage_token_entry(ck, meta)
+        self.stage_tokens = resolve_stage_token_cards(self.lv, self.stage_meta)
+        self.token_insts = resolve_stage_token_insts(self.lv, self.stage_meta)
+
+    def parse_stage_runes(self, cm=False):
+        """解析当前难度下生效的标准关卡 runes（不修改 self.lv）。"""
+        info = {
+            "max_life": self.max_life,
+            "init_cost": self.init_cost,
+            "cost_inc_time": self.cost_inc_time,
+            "max_cost": 99.0,
+            "forbidden_tiles": parse_forbidden_tiles([self.lv], self.rows, cm=cm),
+            "char_skill_cd_scales": {},
+            "enemy_replacements": {},
+            "enemy_stat_runes": [],
+            "enemy_talent_bb_muls": [],
+        }
+        for rn in self.lv.get("runes") or []:
+            if not isinstance(rn, dict):
+                continue
+            if not rune_matches_difficulty(rn.get("difficultyMask", "ALL"), cm=cm):
+                continue
+            rk = rn.get("key")
+            bbs = rn.get("blackboard") or []
+            bb_val = {
+                b.get("key"): float(b["value"])
+                for b in bbs
+                if b.get("key") and b.get("value") is not None
+            }
+            bb_str = {
+                b.get("key"): str(b["valueStr"])
+                for b in bbs
+                if b.get("key") and b.get("valueStr")
+            }
+
+            if rk in ("global_lifepoint", "gbuff_lifepoint") and "value" in bb_val:
+                info["max_life"] = int(round(bb_val["value"]))
+            elif rk == "global_initial_cost_add" and "value" in bb_val:
+                info["init_cost"] += bb_val["value"]
+            elif rk == "global_cost_recovery" and bb_val.get("scale", 0.0) > 0:
+                info["cost_inc_time"] /= bb_val["scale"]
+            elif rk == "cbuff_max_cost" and "max_cost" in bb_val:
+                info["max_cost"] = bb_val["max_cost"]
+            elif rk == "char_skill_cd_mul" and "scale" in bb_val:
+                sc = bb_val["scale"]
+                targets = (
+                    [s.strip() for s in bb_str["char"].split("|") if s.strip()]
+                    if "char" in bb_str
+                    else ["*"]
+                )
+                for tgt in targets:
+                    info["char_skill_cd_scales"][tgt] = (
+                        info["char_skill_cd_scales"].get(tgt, 1.0) * sc
+                    )
+            elif rk == "level_enemy_replace" and "key" in bb_str and "value" in bb_str:
+                info["enemy_replacements"][bb_str["key"]] = bb_str["value"]
+            elif rk in (
+                "enemy_attribute_mul",
+                "ebuff_attribute",
+                "enemy_attribute_add",
+            ):
+                targets = (
+                    set(s.strip() for s in bb_str["enemy"].split("|") if s.strip())
+                    if "enemy" in bb_str
+                    else None
+                )
+                attrs = {k: v for k, v in bb_val.items() if k != "enemy"}
+                if attrs:
+                    mode = "add" if rk == "enemy_attribute_add" else "mul"
+                    info["enemy_stat_runes"].append((targets, mode, attrs))
+            elif rk == "enemy_talent_blackb_mul":
+                targets = (
+                    set(s.strip() for s in bb_str["enemy"].split("|") if s.strip())
+                    if "enemy" in bb_str
+                    else None
+                )
+                muls = {k: v for k, v in bb_val.items() if k != "enemy"}
+                if muls:
+                    info["enemy_talent_bb_muls"].append((targets, muls))
+        return info
 
     def to_maa(self, pos):
         return (pos["col"], (self.rows - 1) - pos["row"])
@@ -407,14 +470,24 @@ class StageContext:
         return sp, ep, motion, segs
 
     def build_spawns(
-        self, cm=False, cm_stat_mul=1.0, prefer_right=True, enemy_modifier=None
+        self,
+        cm=False,
+        cm_stat_mul=1.0,
+        prefer_right=True,
+        enemy_modifier=None,
+        apply_runes="auto",
     ):
         """
         构建全关敌人出生列表。
         - cm_stat_mul: 当 cm=True 时对敌方 HP/ATK/DEF 应用的统一倍率（默认 1.0；可按关卡突袭词条覆盖）
-        - enemy_modifier(enemy_dict, base_info, cm): 可选回调，用于关卡专属突袭词条（如取消自掉血、特化属性）
+        - enemy_modifier(enemy_dict, base_info, cm): 可选回调，用于关卡专属机制或特殊词条
+        - apply_runes: 是否自动解析并应用关卡 JSON 中的标准敌方 runes（"auto"=未手动传 cm_stat_mul/enemy_modifier 时自动启用，True=强制启用，False=关闭）
         """
         mul = cm_stat_mul if cm else 1.0
+        rune_info = self.parse_stage_runes(cm=cm)
+        auto_enemy_runes = (apply_runes is True) or (
+            apply_runes == "auto" and cm_stat_mul == 1.0 and enemy_modifier is None
+        )
         spawns = []
         self.wave_meta = []
         t_frag = 0.0
@@ -441,28 +514,211 @@ class StageContext:
                     if act.get("actionType") != "SPAWN":
                         continue
                     k = act["key"]
+                    if auto_enemy_runes and k in rune_info["enemy_replacements"]:
+                        rep_k = rune_info["enemy_replacements"][k]
+                        if rep_k in self.edb:
+                            k = rep_k
                     b = self.edb[k]
                     at = b.get("attrs") or b.get("attributes") or {}
                     sp, ep, motion, segs = self.parse_route_segs(
                         self.lv["routes"][act["routeIndex"]], prefer_right=prefer_right
                     )
-                    drain = 0.0
-                    invincible_dur = 0.0
+                    tb_map = {}
                     for tb in b.get("talentBlackboard") or []:
-                        if tb.get("key") == "periodic_damage.damage":
-                            drain = float(tb.get("value", 0.0))
-                        elif tb.get("key") == "invincible.duration":
-                            invincible_dur = float(tb.get("value", 0.0))
+                        if tb.get("key") and tb.get("value") is not None:
+                            tb_map[tb["key"]] = float(tb["value"])
+                    if auto_enemy_runes:
+                        for targets, muls in rune_info["enemy_talent_bb_muls"]:
+                            if targets is None or k in targets:
+                                for bk, bv in muls.items():
+                                    if bk in tb_map:
+                                        tb_map[bk] *= bv
+                    drain = tb_map.get("periodic_damage.damage", 0.0)
+                    invincible_dur = tb_map.get("invincible.duration", 0.0)
                     abil_txt = (
                         " ".join(b.get("abilityList") or [])
                         + " "
-                        + (b.get("description") or "")
+                        + (b.get("ability") or "")
+                        + " "
+                        + (b.get("desc") or b.get("description") or "")
                     )
+                    dmg_type = (b.get("damageType") or ["PHYSIC"])[0]
                     unblockable = "无法被阻挡" in abil_txt
                     splash_r = 1.0 if ("周围八格" in abil_txt or "mortar" in k) else 0.0
                     multi_target = (
-                        2 if ("同时攻击两个目标" in abil_txt or "lunmag" in k) else 1
+                        2
+                        if (
+                            "同时攻击两个目标" in abil_txt
+                            or "同时攻击2个目标" in abil_txt
+                            or "lunmag" in k
+                        )
+                        else 1
                     )
+                    seal_tile_on_death = (
+                        "封锁脚下的地块" in abil_txt
+                        or "被击倒后封锁" in abil_txt
+                        or k in ("enemy_10076_mpgrou", "enemy_10076_mpgrou_2")
+                    )
+
+                    # Dynamically parse death-boom (boom.atk_scale / Boom.atk_scale + optional boom.freeze)
+                    boom_scale = tb_map.get("boom.atk_scale")
+                    if boom_scale is None:
+                        boom_scale = tb_map.get("Boom.atk_scale")
+                    death_boom_cfg = None
+                    if (
+                        boom_scale
+                        and boom_scale > 0.0
+                        and "点燃状态下" not in abil_txt
+                        and (
+                            "死亡" in abil_txt
+                            or "被击倒" in abil_txt
+                            or "被摧毁" in abil_txt
+                            or "boom.freeze" in tb_map
+                            or "Boom.freeze" in tb_map
+                            or not abil_txt.strip()
+                        )
+                    ):
+                        raw_rr = float(b.get("rangeRadius") or 0.0)
+                        boom_r = float(
+                            tb_map.get("boom.projectile_range")
+                            or tb_map.get("Boom.projectile_range")
+                            or (raw_rr if 0.0 < raw_rr <= 2.5 else 1.6)
+                        )
+                        boom_cold = float(
+                            tb_map.get("boom.freeze")
+                            or tb_map.get("Boom.freeze")
+                            or tb_map.get("boom.cold")
+                            or 0.0
+                        )
+                        boom_dt = (
+                            "TRUE"
+                            if "真实伤害" in abil_txt
+                            else (
+                                "MAGIC"
+                                if "法术伤害" in abil_txt
+                                else (
+                                    "PHYSIC"
+                                    if "物理伤害" in abil_txt
+                                    else (
+                                        dmg_type
+                                        if dmg_type != "NO_DAMAGE"
+                                        else "PHYSIC"
+                                    )
+                                )
+                            )
+                        )
+                        death_boom_cfg = {
+                            "atk_scale": float(boom_scale),
+                            "radius": boom_r,
+                            "cold_dur": boom_cold,
+                            "dmg_type": boom_dt,
+                        }
+
+                    # Dynamically parse frozen-target attack multiplier (atkup.atk_scale + 冻结)
+                    frozen_atk_scale = (
+                        float(tb_map["atkup.atk_scale"])
+                        if ("atkup.atk_scale" in tb_map and "冻结" in abil_txt)
+                        else 1.0
+                    )
+
+                    # Dynamically parse periodic cold-attack skill (prefabKey == "coldattack")
+                    cold_attack_cfg = None
+                    for sk in b.get("skills") or []:
+                        if sk.get("prefabKey") == "coldattack":
+                            sp_need = int(
+                                sk.get("spCost")
+                                or (b.get("spData") or {}).get("maxSp")
+                                or 2
+                            )
+                            cold_attack_cfg = {
+                                "every": sp_need + 1,
+                                "cold_dur": float(
+                                    _bb_lookup(sk.get("blackboard"), "freeze", 10.0)
+                                ),
+                            }
+                            break
+
+                    # Dynamically parse bomb-only ranged drone skill (prefabKey == "bomb", e.g. enemy_1070_iced)
+                    bomb_cfg = None
+                    for sk in b.get("skills") or []:
+                        if sk.get("prefabKey") == "bomb":
+                            sk_freeze = _bb_lookup(sk.get("blackboard"), "freeze", None)
+                            if sk_freeze is not None or "炸弹" in abil_txt:
+                                bomb_cfg = {
+                                    "cd": float(sk.get("cooldown") or 5.0),
+                                    "init_cd": float(
+                                        sk.get("initCooldown", sk.get("cooldown", 5.0))
+                                        or 5.0
+                                    ),
+                                    "cold_dur": float(sk_freeze or 0.0),
+                                    "range_r": float(b.get("rangeRadius") or 2.5),
+                                    "splash_r": 1.5,
+                                    "dmg_type": (
+                                        "MAGIC"
+                                        if "法术伤害" in abil_txt
+                                        else (
+                                            dmg_type
+                                            if dmg_type != "NO_DAMAGE"
+                                            else "MAGIC"
+                                        )
+                                    ),
+                                }
+                                break
+
+                    e_max_hp = float(at.get("maxHp", 1000)) * mul
+                    e_atk = float(at.get("atk", 100)) * mul
+                    e_def = float(at.get("def", 0)) * mul
+                    e_res = float(at.get("magicResistance", 0.0))
+                    e_spd = float(at.get("moveSpeed", 1.0)) * self.move_mul
+                    e_bat = float(at.get("baseAttackTime", 2.0))
+                    e_mass = int(at.get("massLevel", 2))
+                    e_regen = float(at.get("hpRecoveryPerSec", 0.0))
+
+                    if auto_enemy_runes:
+                        for targets, mode, attrs in rune_info["enemy_stat_runes"]:
+                            if targets is not None and k not in targets:
+                                continue
+                            if mode == "mul":
+                                if "max_hp" in attrs:
+                                    e_max_hp *= attrs["max_hp"]
+                                if "atk" in attrs:
+                                    e_atk *= attrs["atk"]
+                                if "def" in attrs:
+                                    e_def *= attrs["def"]
+                                if "magic_resistance" in attrs:
+                                    e_res *= attrs["magic_resistance"]
+                                if "move_speed" in attrs:
+                                    e_spd *= attrs["move_speed"]
+                                if (
+                                    "attack_speed" in attrs
+                                    and attrs["attack_speed"] > 0
+                                ):
+                                    e_bat /= attrs["attack_speed"]
+                                if (
+                                    "base_attack_time" in attrs
+                                    and attrs["base_attack_time"] > 0
+                                ):
+                                    e_bat *= attrs["base_attack_time"]
+                                if "hp_recovery_per_sec" in attrs:
+                                    e_regen *= attrs["hp_recovery_per_sec"]
+                            else:
+                                if "max_hp" in attrs:
+                                    e_max_hp += attrs["max_hp"]
+                                if "atk" in attrs:
+                                    e_atk += attrs["atk"]
+                                if "def" in attrs:
+                                    e_def += attrs["def"]
+                                if "magic_resistance" in attrs:
+                                    e_res += attrs["magic_resistance"]
+                                if "move_speed" in attrs:
+                                    e_spd += attrs["move_speed"] * self.move_mul
+                                if "base_attack_time" in attrs:
+                                    e_bat = max(0.1, e_bat + attrs["base_attack_time"])
+                                if "hp_recovery_per_sec" in attrs:
+                                    e_regen += attrs["hp_recovery_per_sec"]
+                                if "mass_level" in attrs:
+                                    e_mass += int(round(attrs["mass_level"]))
+
                     total_dist = sum(s[3] for s in segs if s[0] == "MOVE")
                     dont_block = bool(act.get("dontBlockWave", False))
                     for c in range(cnt):
@@ -484,21 +740,27 @@ class StageContext:
                             "seg_i": 0,
                             "seg_prog": 0.0,
                             "rem_dist": float(total_dist),
-                            "hp": float(at.get("maxHp", 1000)) * mul,
-                            "max_hp": float(at.get("maxHp", 1000)) * mul,
-                            "atk": float(at.get("atk", 100)) * mul,
-                            "def": float(at.get("def", 0)) * mul,
-                            "res": float(at.get("magicResistance", 0.0)),
-                            "spd": float(at.get("moveSpeed", 1.0)) * self.move_mul,
-                            "bat": float(at.get("baseAttackTime", 2.0)),
-                            "mass": int(at.get("massLevel", 2)),
-                            "regen": float(at.get("hpRecoveryPerSec", 0.0)),
+                            "hp": e_max_hp,
+                            "max_hp": e_max_hp,
+                            "atk": e_atk,
+                            "def": e_def,
+                            "res": e_res,
+                            "spd": e_spd,
+                            "bat": e_bat,
+                            "mass": e_mass,
+                            "regen": e_regen,
                             "drain": drain,
                             "lp": int(b.get("lifePointReduce", 1)),
                             "count_in_total": not bool(b.get("notCountInTotal", False)),
-                            "ranged": b.get("applyWay") == "RANGED",
+                            "ranged": (b.get("applyWay") == "RANGED")
+                            and (bomb_cfg is None),
                             "range_r": float(b.get("rangeRadius") or 0.0),
-                            "dmg_type": (b.get("damageType") or ["PHYSIC"])[0],
+                            "dmg_type": dmg_type,
+                            "death_boom_cfg": death_boom_cfg,
+                            "frozen_atk_scale": frozen_atk_scale,
+                            "cold_attack_cfg": cold_attack_cfg,
+                            "bomb_cfg": bomb_cfg,
+                            "seal_tile_on_death": seal_tile_on_death,
                             "stop_cost_cfg": next(
                                 (
                                     (
@@ -624,17 +886,7 @@ class StageContext:
                                 (
                                     {
                                         "interval": float(
-                                            next(
-                                                (
-                                                    bb.get("value", 6.0)
-                                                    for bb in (
-                                                        b.get("talentBlackboard") or []
-                                                    )
-                                                    if bb.get("key")
-                                                    == "SkillTrigger.interval"
-                                                ),
-                                                6.0,
-                                            )
+                                            tb_map.get("SkillTrigger.interval", 6.0)
                                         ),
                                         "ammo": int(
                                             (b.get("spData") or {}).get("initSp", 5)
@@ -664,9 +916,8 @@ class StageContext:
                                                 0.2,
                                             )
                                         ),
-                                        "base_atk": float(at.get("atk", 0.0)) * mul,
-                                        "base_spd": float(at.get("moveSpeed", 1.0))
-                                        * self.move_mul,
+                                        "base_atk": e_atk,
+                                        "base_spd": e_spd,
                                     }
                                     for sk in (b.get("skills") or [])
                                     if sk.get("prefabKey") == "ForeverEnhance"
@@ -717,6 +968,10 @@ class StageContext:
                                 0.0,
                             ),
                         }
+                        if bomb_cfg is not None:
+                            e["_native_bomb"] = True
+                            e["_bomb_cd"] = bomb_cfg["init_cd"]
+                            e["skill_range_r"] = bomb_cfg["range_r"]
                         if enemy_modifier is not None:
                             enemy_modifier(e, b, cm)
                         spawns.append(e)
@@ -776,15 +1031,15 @@ class OperatorInstance:
         self.base_block = int(st["blockCnt"])
         self.cost = float(st["cost"])
 
-        # Static talent boosts
+        # Static talent boosts (dynamically read from talents[].blackboard for current elite/potential)
         if name == "凯尔希·思衡托":
-            self.base_max_hp *= 1.25
-            self.base_def *= 1.25
-            self.base_block += 1
+            self.base_max_hp *= 1.0 + self._talent_bb("max_hp", 0.25, 0)
+            self.base_def *= 1.0 + self._talent_bb("def", 0.25, 0)
+            self.base_block += int(round(self._talent_bb("block_cnt", 1.0, 0)))
         elif name == "卡缇":
-            self.base_max_hp *= 1.06
+            self.base_max_hp *= 1.0 + self._talent_bb("max_hp", 0.06, 0)
         elif name == "能天使":
-            self.base_aspd += 6.0
+            self.base_aspd += self._talent_bb("attack_speed", 6.0, 0)
 
         self.max_hp = self.base_max_hp
         self.hp = self.max_hp
@@ -853,8 +1108,8 @@ class OperatorInstance:
         self.charges = 0
         self.max_charges = int(self.bb.get("ct", 1))
         if name == "艾雅法拉" and skill_idx == 2:
-            # Talent 2: random 7..15 SP on deploy (conservative min = 7)
-            init_add = 7.0
+            # Talent 2: random sp_min..sp_max SP on deploy (conservative min = sp_min)
+            init_add = self._talent_bb("sp_min", 7.0)
             while init_add >= self.sp_cost and self.charges < self.max_charges:
                 self.charges += 1
                 init_add -= self.sp_cost
@@ -886,6 +1141,12 @@ class OperatorInstance:
                     nx, ny = self.x + dx, self.y + dy
                     if 0 <= nx < ctx.cols and 0 <= ny < ctx.rows:
                         self.skill_range.add((nx, ny))
+
+    def _talent_bb(self, key, default=None, talent_idx=None):
+        return _op_talent_bb(self.data, key, default=default, talent_idx=talent_idx)
+
+    def _has_talent_key(self, key):
+        return _op_has_talent_key(self.data, key)
 
     def is_flying(self):
         if self.name == "凯尔希·思衡托":
@@ -935,31 +1196,46 @@ class OperatorInstance:
     def eff_atk(self, ops_alive=None):
         mul = 1.0
         if ops_alive and self.profession == "CASTER":
-            if any(
-                o.name == "艾雅法拉" and o.alive and not o.dream_sleeping
-                for o in ops_alive
-            ):
-                mul += 0.14
+            eyja = next(
+                (
+                    o
+                    for o in ops_alive
+                    if o.name == "艾雅法拉" and o.alive and not o.dream_sleeping
+                ),
+                None,
+            )
+            if eyja is not None:
+                mul += eyja._talent_bb("atk", 0.14, 0)
         if ops_alive and self.is_flying():
-            if any(
-                o.name == "予愿安洁莉娜"
-                and o.alive
-                and not o.dream_sleeping
-                and o.elite >= 2
-                for o in ops_alive
-            ):
-                mul += 0.13
+            agl = next(
+                (
+                    o
+                    for o in ops_alive
+                    if o.name == "予愿安洁莉娜"
+                    and o.alive
+                    and not o.dream_sleeping
+                    and o.elite >= 2
+                ),
+                None,
+            )
+            if agl is not None:
+                mul += agl._talent_bb("atk", 0.13, 1)
         if self.name == "塞雷娅":
-            step = 0.05 if self.elite >= 2 else 0.02
-            mul += step * min(5, int(self.t_elapsed // 20.0))
+            step = self._talent_bb("atk", 0.05 if self.elite >= 2 else 0.02, 0)
+            itv = max(1.0, self._talent_bb("interval", 20.0, 0))
+            max_st = int(round(self._talent_bb("max_stack_cnt", 5.0, 0)))
+            mul += step * min(max_st, int(self.t_elapsed // itv))
         if self.name == "蕾缪安":
-            if self.t_elapsed >= 20.0:
-                mul += 0.10
+            t2_itv = self._talent_bb("interval", 20.0, 1)
+            if self.t_elapsed >= t2_itv:
+                mul += self._talent_bb("atk", 0.10, 1)
             if self.skill_idx == 2 and self.sk_active:
                 mul += self.bb.get("atk", 0.5)
         if self.name == "斩业星熊":
-            lost = max(0.0, min(0.7, 1.0 - self.hp / self.max_hp))
-            mul += 0.35 * (lost / 0.7)
+            min_ratio = self._talent_bb("min_hp_ratio", 0.3, 1)
+            max_lost = max(0.01, 1.0 - min_ratio)
+            lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
+            mul += self._talent_bb("min_atk", 0.35, 1) * (lost / max_lost)
             if self.skill_idx == 1 and self.sk_active:
                 mul += self.bb.get("atk", 0.55)
         if self.name == "煌" and self.skill_idx == 2 and self.sk_active:
@@ -999,23 +1275,27 @@ class OperatorInstance:
                     and not o.dream_sleeping
                     and self.pos in o.base_range
                 ):
-                    flat += 40.0
+                    flat += o._talent_bb("def", 40.0, 0)
                     break
         if self.barrier_t > 0:
             mul += self.barrier_def_mul
         if self.name == "塞雷娅":
-            step = 0.04 if self.elite >= 2 else 0.02
-            mul += step * min(5, int(self.t_elapsed // 20.0))
+            step = self._talent_bb("def", 0.04 if self.elite >= 2 else 0.02, 0)
+            itv = max(1.0, self._talent_bb("interval", 20.0, 0))
+            max_st = int(round(self._talent_bb("max_stack_cnt", 5.0, 0)))
+            mul += step * min(max_st, int(self.t_elapsed // itv))
         if self.name == "斩业星熊" and self.skill_idx == 1 and self.sk_active:
             mul += self.bb.get("def", 0.55)
         if self.name == "煌" and self.skill_idx == 2 and self.sk_active:
             mul += self.bb.get("def", 0.20)
         if self.name == "圣聆初雪" and not self.sk_active:
             mul += 2.0
-        if self.name == "讯使" and len(self.blocked) >= 2:
-            mul += 0.11
+        if self.name == "讯使" and len(self.blocked) >= int(
+            round(self._talent_bb("cnt", 2.0, 0))
+        ):
+            mul += self._talent_bb("def", 0.11, 0)
         if self.name == "米格鲁":
-            mul += 0.10
+            mul += self._talent_bb("def", 0.10, 0)
             if self.skill_idx == 1 and self.sk_active:
                 mul += self.bb.get("def", 0.50)
         if self.name == "星熊":
@@ -1035,10 +1315,12 @@ class OperatorInstance:
         if self.name == "圣聆初雪" and not self.sk_active:
             res += 20.0
         if self.name == "斩业星熊":
-            lost = max(0.0, min(0.7, 1.0 - self.hp / self.max_hp))
-            res += 50.0 * (lost / 0.7)
+            min_ratio = self._talent_bb("min_hp_ratio", 0.3, 1)
+            max_lost = max(0.01, 1.0 - min_ratio)
+            lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
+            res += self._talent_bb("min_magic_resistance", 50.0, 1) * (lost / max_lost)
         if self.name == "角峰":
-            res += 15.0
+            res += self._talent_bb("magic_resistance", 15.0, 0)
             if self.skill_idx == 2 and self.sk_active:
                 res += self.bb.get("magic_resistance", 80.0)
         if self.name not in SPECIALIZED_OPS:
@@ -1059,11 +1341,19 @@ class OperatorInstance:
         if self.name not in SPECIALIZED_OPS and self.sk_active:
             aspd += float(self.bb.get("attack_speed", 0.0))
         if self.profession == "SNIPER":
-            if any(
-                o.name == "极境" and o.alive and not o.dream_sleeping and o.sk_active
-                for o in ops_alive
-            ):
-                aspd += 10.0
+            ely = next(
+                (
+                    o
+                    for o in ops_alive
+                    if o.name == "极境"
+                    and o.alive
+                    and not o.dream_sleeping
+                    and o.sk_active
+                ),
+                None,
+            )
+            if ely is not None:
+                aspd += ely._talent_bb("attack_speed", 10.0, 0)
         for o in ops_alive:
             if (
                 o.name == "丰川祥子"
@@ -1071,7 +1361,7 @@ class OperatorInstance:
                 and not o.dream_sleeping
                 and self.pos in o.base_range
             ):
-                aspd += 12.0
+                aspd += o._talent_bb("attack_speed", 12.0, 1)
                 break
         if self.cold_t > 0:
             aspd -= 30.0
@@ -1104,8 +1394,10 @@ class OperatorInstance:
             self.sk_rem = 0.0
             return
         if self.name == "蕾缪安" and self.skill_idx == 2:
+            t2_itv = self._talent_bb("interval", 20.0, 1)
+            extra_ammo = int(round(self._talent_bb("add_count", 1.0, 1)))
             self.ammo = int(self.bb.get("attack@trigger_time", 6)) + (
-                1 if self.t_elapsed >= 20.0 else 0
+                extra_ammo if self.t_elapsed >= t2_itv else 0
             )
             self.aim_t = 0.0
             self.aim_target = None
@@ -1156,7 +1448,7 @@ class OperatorInstance:
             else (arts_dmg(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
         )
         if self.name == "星熊" and self.elite >= 1 and dmg_type in ("PHYSIC", "MAGIC"):
-            dmg *= 0.85
+            dmg *= 1.0 - self._talent_bb("prob", 0.15, 0)
         if (
             self.name == "予愿安洁莉娜"
             and self.skill_idx == 3
@@ -1203,25 +1495,28 @@ class OperatorInstance:
                 self.dmg_dealt += ref_dmg
 
         if self.name == "圣聆初雪" and attacker is not None:
+            c_dur = self._talent_bb("cold", 1.5, 1)
             if attacker["cold_t"] > 0:
-                attacker["freeze_t"] = max(attacker["freeze_t"], 1.5)
-            attacker["cold_t"] = max(attacker["cold_t"], 1.5)
+                attacker["freeze_t"] = max(attacker["freeze_t"], c_dur)
+            attacker["cold_t"] = max(attacker["cold_t"], c_dur)
         if self.name == "圣聆初雪" and self.hp <= 0 and not self.sbell_revive_used:
             self.sbell_revive_used = True
-            self.hp = self.max_hp
-            self.sbell_self_freeze_t = 4.0
+            self.hp = self.max_hp * self._talent_bb("hp_ratio", 1.0, 1)
+            self.sbell_self_freeze_t = self._talent_bb("freeze", 4.0, 1)
 
         if (
             self.name == "煌"
             and self.hp > 0
-            and self.hp < self.max_hp * 0.25
+            and self.hp < self.max_hp * self._talent_bb("hp_ratio", 0.25, 0)
             and not self.huang_revive_used
         ):
             self.huang_revive_used = True
-            self.hp = min(self.max_hp, self.hp + self.max_hp * 0.5)
-            self.huang_lock_t = 3.0
+            heal_r = self._talent_bb("huang_t_1[heal].hp_ratio", 0.5, 0)
+            self.hp = min(self.max_hp, self.hp + self.max_hp * heal_r)
+            self.huang_lock_t = self._talent_bb("huang_t_1[lock].duration", 3.0, 0)
         if self.name == "煌" and self.huang_lock_t > 0:
-            self.hp = max(self.hp, self.max_hp * 0.5)
+            lock_min = self._talent_bb("huang_t_1[lock].min_hp_ratio", 0.5, 0)
+            self.hp = max(self.hp, self.max_hp * lock_min)
 
         if self.hp < self.min_hp:
             self.min_hp = self.hp
@@ -1279,6 +1574,7 @@ def run_sim(
     cm_stat_mul=1.0,
     char_limit_override=None,
     enemy_modifier=None,
+    apply_runes="auto",
     ranged_pad=0.0,
     reflect_ranged=False,
     action_lag=0.0,
@@ -1296,6 +1592,7 @@ def run_sim(
     运行一次离散时间战斗仿真，直接兼容标准 MAA 作业 JSON 或简化 plan dict。
     - action_lag: MAA 执行 Deploy/Retreat 动作的额外延迟（秒）
     - click_delay: MAA SkillDaemon 盲开手动技能（skill_usage=1）的点击延迟（秒）
+    - apply_runes: 是否自动应用关卡 JSON 中的标准 runes（"auto"/True/False）
     """
     ops_db = _apply_stat_overrides(ctx.ops_db, stat_overrides)
     stage_tokens = getattr(ctx, "stage_tokens", None) or {}
@@ -1312,7 +1609,7 @@ def run_sim(
                 _orig_mod(e, base_info, _cm)
             if e.get("ranged") and e.get("range_r", 0.0) > 0:
                 e["range_r"] = float(e["range_r"]) + float(ranged_pad)
-            elif e.get("key") == "enemy_1070_iced" and e.get("range_r", 0.0) > 0:
+            elif e.get("bomb_cfg") and e.get("range_r", 0.0) > 0:
                 e["range_r"] = float(e["range_r"]) + float(ranged_pad)
             if e.get("skill_range_r", 0.0) > 0:
                 e["skill_range_r"] = float(e["skill_range_r"]) + float(ranged_pad)
@@ -1322,18 +1619,18 @@ def run_sim(
         eff_mod = _padded_mod
     else:
         eff_mod = enemy_modifier
+
+    rune_info = ctx.parse_stage_runes(cm=cm)
+    auto_global_runes = (apply_runes is True) or (
+        apply_runes == "auto" and cm_stat_mul == 1.0 and enemy_modifier is None
+    )
     spawns = ctx.build_spawns(
         cm=cm,
         cm_stat_mul=cm_stat_mul,
         prefer_right=prefer_right,
         enemy_modifier=eff_mod,
+        apply_runes=apply_runes,
     )
-    for _e in spawns:
-        if _e.get("key") == "enemy_1070_iced" and "_bomb_cd" not in _e:
-            _e["_native_bomb"] = True
-            _e["_bomb_cd"] = 5.0
-            _e["skill_range_r"] = float(_e.get("range_r", 2.5))
-            _e["ranged"] = False
     oper_cfg, actions = _normalize_plan(plan_or_maa)
     for tname in stage_tokens:
         if tname not in oper_cfg:
@@ -1342,10 +1639,24 @@ def run_sim(
     char_limit = (
         char_limit_override if char_limit_override is not None else ctx.char_limit
     )
-    dp = float(ctx.init_cost)
+    eff_init_cost = (
+        rune_info["init_cost"] if auto_global_runes else float(ctx.init_cost)
+    )
+    eff_cost_inc = (
+        rune_info["cost_inc_time"] if auto_global_runes else float(ctx.cost_inc_time)
+    )
+    eff_max_cost = rune_info["max_cost"] if auto_global_runes else 99.0
+    eff_max_life = rune_info["max_life"] if auto_global_runes else int(ctx.max_life)
+    forbidden_tiles = rune_info["forbidden_tiles"]
+
+    dp = float(eff_init_cost)
     if "德克萨斯" in oper_cfg and "德克萨斯" in ops_db:
-        tx_e = int(ops_db["德克萨斯"].get("elite", 0))
-        dp += 2.0 if tx_e >= 2 else (1.0 if tx_e >= 1 else 0.0)
+        tx_data = ops_db["德克萨斯"]
+        tx_e = int(tx_data.get("elite", 0))
+        tx_dp = _op_talent_bb(
+            tx_data, "cost", 2.0 if tx_e >= 2 else (1.0 if tx_e >= 1 else 0.0)
+        )
+        dp += tx_dp
 
     ops = []
     deploy_counter = 0
@@ -1353,7 +1664,7 @@ def run_sim(
     act_wait_t = 0.0
     kills = 0
     leaks = 0
-    life = ctx.max_life
+    life = eff_max_life
     leaked_list = []
     deaths = []
     action_log = []
@@ -1364,61 +1675,123 @@ def run_sim(
     total_enemies = len(spawns)
     hook_state = {"extra": {}}
 
-    # Predefined Originium Ice Crystals (trap_010_frosts, range x-1 Manhattan <= 2)
-    frost_cd_scale = 1.0
-    if cm:
-        for rn in ctx.lv.get("runes") or []:
-            if rn.get("key") == "char_skill_cd_mul":
-                bb_map = {
-                    b.get("key"): (b.get("value"), b.get("valueStr"))
-                    for b in (rn.get("blackboard") or [])
-                }
-                if bb_map.get("char", (None, None))[1] == "trap_010_frosts":
-                    frost_cd_scale = float(bb_map.get("scale", (1.0, None))[0] or 1.0)
+    # Dynamically configure predefined map devices (Originium Ice Crystals, Caretakers, etc.) from stage_meta + runes
+    cd_scales = rune_info["char_skill_cd_scales"]
     frost_crystals = []
     dream_caretakers = []
-    for tk in (ctx.lv.get("predefines") or {}).get("tokenInsts") or []:
-        ckey = (tk.get("inst") or {}).get("characterKey")
-        if ckey == "trap_010_frosts" and not tk.get("hidden", False):
-            pos = tk["position"]
-            fx = int(pos["col"])
-            fy = (ctx.rows - 1) - int(pos["row"])
-            cd = 15.0 * frost_cd_scale
-            frost_crystals.append({"x": fx, "y": fy, "cd": cd, "next_t": cd})
-        elif ckey == "trap_237_hlnpcb" and not tk.get("hidden", False):
-            pos = tk["position"]
-            cx = int(pos["col"])
-            cy = (ctx.rows - 1) - int(pos["row"])
+    for inst in ctx.token_insts:
+        if inst["hidden"]:
+            continue
+        ckey = inst["key"]
+        px, py = inst["pos"]
+        ask = inst.get("active_skill") or {}
+        sk_id = ask.get("skillId") or ""
+        sk_bb = ask.get("blackboard") or []
+        unit = inst.get("unit") or {}
+        rng_grids = ask.get("rangeGrids") or unit.get("rangeGrids") or []
+        cd_scale = cd_scales.get(ckey, 1.0) * cd_scales.get("*", 1.0)
+
+        if ckey == "trap_010_frosts" or sk_id == "sktok_frosts":
+            base_cd = float(ask.get("spCost") or 15.0)
+            cd = base_cd * cd_scale
+            cold_dur = float(_bb_lookup(sk_bb, "freeze", 10.0))
+            if rng_grids:
+                affected = rotate_range_grids(
+                    rng_grids, (px, py), inst["direction"], ctx.cols, ctx.rows
+                )
+            else:
+                affected = {
+                    (x, y)
+                    for y in range(ctx.rows)
+                    for x in range(ctx.cols)
+                    if abs(x - px) + abs(y - py) <= 2
+                }
+            frost_crystals.append(
+                {
+                    "x": px,
+                    "y": py,
+                    "cd": cd,
+                    "next_t": cd,
+                    "cold_dur": cold_dur,
+                    "tiles": affected,
+                }
+            )
+        elif ckey == "trap_237_hlnpcb" or sk_id == "sktok_hlnpcb_1":
+            sp_cost = float(ask.get("spCost") or 60.0) * cd_scale
+            init_sp = (
+                float(ask["initSp"]) * cd_scale
+                if ask.get("initSp") is not None
+                else sp_cost
+            )
+            dur = float(ask.get("duration") or 10.0)
+            ally_sp_rate = float(_bb_lookup(sk_bb, "attack@sp", 1.0))
+            sleeper_sp_per_tick = float(_bb_lookup(sk_bb, "attack@sleeper_sp", 2.0))
+            if rng_grids:
+                affected = rotate_range_grids(
+                    rng_grids, (px, py), inst["direction"], ctx.cols, ctx.rows
+                )
+            else:
+                affected = {
+                    (x, y)
+                    for y in range(ctx.rows)
+                    for x in range(ctx.cols)
+                    if max(abs(x - px), abs(y - py)) <= 2
+                    and (abs(x - px) + abs(y - py)) <= 3
+                }
             dream_caretakers.append(
                 {
-                    "x": cx,
-                    "y": cy,
-                    "sleeping": (cx, cy) in ctx.sleep_tiles,
+                    "x": px,
+                    "y": py,
+                    "sleeping": (px, py) in ctx.sleep_tiles,
                     "dream_sp": 0.0,
-                    "sp": 60.0,
-                    "sp_cost": 60.0,
-                    "dur": 10.0,
+                    "sp": init_sp,
+                    "sp_cost": sp_cost,
+                    "dur": dur,
                     "active_t": 0.0,
+                    "tiles": affected,
+                    "ally_sp_rate": ally_sp_rate,
+                    "sleeper_sp_rate": sleeper_sp_per_tick * 5.0,
                 }
             )
 
+    # Sleep tile SP rules dynamically read from enemy_10092_hlslp / enemy_10092_hlslp_3 if present
+    slp_op_spdata = (ctx.edb.get("enemy_10092_hlslp") or {}).get("spData") or {}
+    slp_ct_spdata = (ctx.edb.get("enemy_10092_hlslp_3") or {}).get("spData") or {}
+    sleep_op_max_sp = float(slp_op_spdata.get("maxSp") or 40.0)
+    sleep_op_inc = (
+        float(slp_op_spdata["increment"])
+        if slp_op_spdata.get("increment") is not None
+        else 1.0
+    )
+    sleep_ct_max_sp = float(slp_ct_spdata.get("maxSp") or 40.0)
+    sleep_ct_inc = (
+        float(slp_ct_spdata["increment"])
+        if slp_ct_spdata.get("increment") is not None
+        else 0.0
+    )
+
     def _on_enemy_killed(e_obj, cur_alive_ops, cur_t):
-        if e_obj.get("key") == "enemy_1067_snslime":
-            boom_dmg = e_obj["atk"] * 2.0
+        bcfg = e_obj.get("death_boom_cfg")
+        if bcfg:
+            boom_dmg = e_obj["atk"] * bcfg["atk_scale"]
+            boom_r = bcfg["radius"]
+            boom_dt = bcfg["dmg_type"]
+            boom_cold = bcfg["cold_dur"]
             for aop in cur_alive_ops:
                 if (
                     aop.alive
-                    and math.hypot(aop.x - e_obj["x"], aop.y - e_obj["y"]) <= 1.6
+                    and math.hypot(aop.x - e_obj["x"], aop.y - e_obj["y"]) <= boom_r
                 ):
                     aop.take_damage(
                         boom_dmg,
-                        "PHYSIC",
+                        boom_dt,
                         cur_alive_ops,
                         attacker=None,
                         reflect_ranged=False,
                     )
                     if aop.alive:
-                        aop.apply_cold(10.0)
+                        if boom_cold > 0:
+                            aop.apply_cold(boom_cold)
                     else:
                         deaths.append(
                             (
@@ -1526,15 +1899,15 @@ def run_sim(
                             card_boom_locks.get(top_nm, -1.0), t + lock_dur
                         )
 
-        if ctx.cost_inc_time > 0 and t >= cost_lock_until - 1e-9:
-            dp = min(99.0, dp + dt / ctx.cost_inc_time)
+        if eff_cost_inc > 0 and t >= cost_lock_until - 1e-9:
+            dp = min(eff_max_cost, dp + dt / eff_cost_inc)
 
-        # 更新「寒灾回响 / 风雪中的影子」死亡封锁脚下地块
+        # 更新死亡封锁脚下地块机制（如「寒灾回响 / 风雪中的影子」及同类词条敌人）
         for e in spawns:
             if (
                 e["dead"]
                 and not e.get("sealed_done")
-                and e["key"] in ("enemy_10076_mpgrou", "enemy_10076_mpgrou_2")
+                and e.get("seal_tile_on_death", False)
             ):
                 e["sealed_done"] = True
                 sealed_tiles.add((round(e["x"]), round(e["y"])))
@@ -1559,13 +1932,16 @@ def run_sim(
             if atype == "Deploy":
                 nm = a["name"]
                 base_cost = float(ops_db[nm]["stats"]["cost"])
-                if ops_db[nm]["profession"] == "SNIPER" and any(
-                    o.name == "极境" and o.alive for o in ops
-                ):
-                    base_cost -= 1.0
+                if ops_db[nm]["profession"] == "SNIPER":
+                    ely = next((o for o in ops if o.name == "极境" and o.alive), None)
+                    if ely is not None:
+                        base_cost += ely._talent_bb("value", -1.0, 0)
                 if t < card_boom_locks.get(nm, -1.0) - 1e-9:
                     cond_ok = False
-                if tuple(a["location"]) in sealed_tiles:
+                if (
+                    tuple(a["location"]) in sealed_tiles
+                    or tuple(a["location"]) in forbidden_tiles
+                ):
                     cond_ok = False
                 if dp < base_cost - 1e-9 or (
                     not ops_db[nm].get("instant_consume", False)
@@ -1607,10 +1983,12 @@ def run_sim(
                     if atype == "Deploy":
                         nm = a["name"]
                         base_cost = float(ops_db[nm]["stats"]["cost"])
-                        if ops_db[nm]["profession"] == "SNIPER" and any(
-                            o.name == "极境" and o.alive for o in ops
-                        ):
-                            base_cost -= 1.0
+                        if ops_db[nm]["profession"] == "SNIPER":
+                            ely = next(
+                                (o for o in ops if o.name == "极境" and o.alive), None
+                            )
+                            if ely is not None:
+                                base_cost += ely._talent_bb("value", -1.0, 0)
                         dp -= base_cost
                         deploy_counter += 1
                         sk_i, sk_u = oper_cfg[nm]
@@ -1627,9 +2005,9 @@ def run_sim(
                             t,
                         )
                         ops.append(op)
-                        # Myrrh deploy talent: global heal 110% ATK (only if awake)
+                        # Myrrh deploy talent: global heal (from talent blackboard heal_scale, only if awake)
                         if nm == "末药" and not op.dream_sleeping:
-                            gh = op.base_atk * 1.1
+                            gh = op.base_atk * op._talent_bb("heal_scale", 1.1, 0)
                             for ally in ops:
                                 if ally.alive:
                                     _heal_ally(op, ally, gh)
@@ -1701,41 +2079,46 @@ def run_sim(
 
         alive_ops = [o for o in ops if o.alive]
 
-        # Dream sleep tiles & Caretaker traps (act42side)
-        # Note: Caretaker (trap_237_hlnpcb) uses enemy_10092_hlslp_3 (40 SP, increment=0.0 -> never wakes naturally).
-        # Normal ops use enemy_10092_hlslp (40 SP, increment=1.0/s -> 40s natural wake unless drained by Preacher).
+        # Dream sleep tiles & Caretaker traps (dynamically parameterized from stage_meta & enemy_10092_hlslp*)
         for ct in dream_caretakers:
             if ct["sleeping"]:
-                if ct["dream_sp"] >= 40.0 - 1e-9:
+                if sleep_ct_inc > 0:
+                    ct["dream_sp"] = max(0.0, ct["dream_sp"] + sleep_ct_inc * dt)
+                if ct["dream_sp"] >= sleep_ct_max_sp - 1e-9:
                     ct["sleeping"] = False
-                    ct["dream_sp"] = 40.0
+                    ct["dream_sp"] = sleep_ct_max_sp
                     ct["sp"] = ct["sp_cost"]
             elif ct["active_t"] > 0:
                 ct["active_t"] = max(0.0, ct["active_t"] - dt)
                 for aop in alive_ops:
-                    dx_c, dy_c = abs(aop.x - ct["x"]), abs(aop.y - ct["y"])
-                    if max(dx_c, dy_c) <= 2 and (dx_c + dy_c) <= 3:
+                    if aop.pos in ct["tiles"]:
                         if aop.dream_sleeping:
-                            # PRTS: +2 SP every 0.2s = +10 SP/s in x-2 range
-                            aop.dream_sp += 10.0 * dt
+                            aop.dream_sp += ct["sleeper_sp_rate"] * dt
                         elif aop.sp_type == "INCREASE_WITH_TIME" and not aop.sk_active:
-                            aop.sp = min(aop.sp_cost, aop.sp + 1.0 * dt)
+                            aop.sp = min(aop.sp_cost, aop.sp + ct["ally_sp_rate"] * dt)
             else:
                 ct["sp"] = min(ct["sp_cost"], ct["sp"] + 1.0 * dt)
 
         for aop in alive_ops:
             if aop.dream_sleeping:
-                aop.dream_sp = max(0.0, aop.dream_sp + 1.0 * dt)
-                if aop.dream_sp >= 40.0 - 1e-9:
+                aop.dream_sp = max(0.0, aop.dream_sp + sleep_op_inc * dt)
+                if aop.dream_sp >= sleep_op_max_sp - 1e-9:
                     aop.dream_sleeping = False
-                    aop.dream_sp = 40.0
+                    aop.dream_sp = sleep_op_max_sp
                     aop.hp = aop.max_hp
                     aop.sp = aop.sp_cost
 
-        # Kal'tsit-alter T2: 1-hit shield + 30s HoT (50/s, 2x for Rhodes Island)
+        # Kal'tsit-alter T2: 1-hit shield + HoT (dynamically checks Rhodes Island faction & talent blackboard)
         for kal in alive_ops:
-            if kal.name == "凯尔希·思衡托" and not kal.dream_sleeping:
+            if (
+                kal.name == "凯尔希·思衡托"
+                and not kal.dream_sleeping
+                and (kal.elite >= 2 or kal._has_talent_key("hp_recovery_per_sec"))
+            ):
                 kr = kal.current_range()
+                hot_dur = kal._talent_bb("buff_duration", 30.0)
+                base_hot = kal._talent_bb("hp_recovery_per_sec", 50.0)
+                rhodes_mul = kal._talent_bb("rhodes_bonus", 2.0)
                 for ally in alive_ops:
                     if (
                         ally is not kal
@@ -1744,17 +2127,24 @@ def run_sim(
                     ):
                         ally.kalts2_hot_applied = True
                         ally.shields += 1
-                        ally.kalts2_hot_t = 30.0
+                        ally.kalts2_hot_t = hot_dur
                         ally.kalts2_hot_rate = (
-                            100.0 if ally.name in RHODES_ISLAND_OPS else 50.0
+                            base_hot * rhodes_mul
+                            if _is_rhodes_island(ally.data)
+                            else base_hot
                         )
 
-        sp_aura = (
-            0.3
-            if any(
-                o.name == "白面鸮" and o.alive and not o.dream_sleeping
+        plosis = next(
+            (
+                o
                 for o in alive_ops
-            )
+                if o.name == "白面鸮" and o.alive and not o.dream_sleeping
+            ),
+            None,
+        )
+        sp_aura = (
+            plosis._talent_bb("sp_recovery_per_sec", 0.3, 0)
+            if plosis is not None
             else 0.0
         )
         active_enemies = [
@@ -1784,7 +2174,7 @@ def run_sim(
             if o.dream_sleeping:
                 continue
 
-            # Ash deploy / S2 flashbang (AoE stun: 4s at E2, 3s at E1)
+            # Ash deploy / S2 flashbang (AoE stun from talent blackboard)
             if o.name == "灰烬" and (not o.flash_used or o.flash_pending):
                 in_r = [
                     e
@@ -1794,21 +2184,23 @@ def run_sim(
                 if in_r:
                     o.flash_used = True
                     o.flash_pending = False
-                    stun_dur = 4.0 if o.elite >= 2 else 3.0
+                    stun_dur = o._talent_bb("stun", 4.0 if o.elite >= 2 else 3.0, 0)
                     tgt = min(in_r, key=lambda x: x["rem_dist"])
                     for e2 in visible_enemies:
                         if math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.1:
                             e2["stun_t"] = max(e2["stun_t"], stun_dur)
 
-            # Pram-alter snow generation every 5.5s
+            # Pram-alter snow generation (from talent blackboard interval / max_cast_cnt)
             if o.name == "圣聆初雪":
+                s_itv = max(0.5, o._talent_bb("interval", 5.5, 0))
+                s_max = int(round(o._talent_bb("max_cast_cnt", 5.0, 0)))
                 snow_timer += dt
-                if snow_timer >= 5.5 - 1e-9:
-                    snow_timer -= 5.5
+                if snow_timer >= s_itv - 1e-9:
+                    snow_timer -= s_itv
                     for tile_pt in o.base_range:
                         if tile_pt in ctx.walkable:
                             snow_layers[tile_pt] = min(
-                                5, snow_layers.get(tile_pt, 0) + 1
+                                s_max, snow_layers.get(tile_pt, 0) + 1
                             )
 
             if o.sk_active:
@@ -1915,7 +2307,7 @@ def run_sim(
                     for a in injured:
                         _heal_ally(o, a, amt)
                         if o.elite >= 2 and not a.sk_active and not a.dream_sleeping:
-                            a.sp = min(a.sp_cost, a.sp + 1.0)
+                            a.sp = min(a.sp_cost, a.sp + o._talent_bb("sp", 1.0, 1))
                     o.sp = 0.0
                     o.sk_activations += 1
 
@@ -1978,7 +2370,11 @@ def run_sim(
                                         else 0.0
                                     )
                                 )
-                                sd = arts_dmg(sbell.eff_atk(alive_ops) * 0.75, eres)
+                                sd = arts_dmg(
+                                    sbell.eff_atk(alive_ops)
+                                    * sbell._talent_bb("talent_magic_scale", 0.75, 0),
+                                    eres,
+                                )
                                 e["hp"] -= sd
                                 sbell.dmg_dealt += sd
                     if layers > 0:
@@ -2004,6 +2400,10 @@ def run_sim(
                             sbell.dmg_dealt += sd
 
                 if e["levelType"] in ("ELITE", "BOSS") and not e["wanted"]:
+                    lem = next((o for o in alive_ops if o.name == "蕾缪安"), None)
+                    want_itv = (
+                        lem._talent_bb("interval", 8.0, 0) if lem is not None else 8.0
+                    )
                     for o in alive_ops:
                         if (
                             o.name in ("蕾缪安", "能天使")
@@ -2011,7 +2411,7 @@ def run_sim(
                             and cur_tile in o.current_range()
                         ):
                             e["wanted_t"] += dt
-                            if e["wanted_t"] >= 8.0:
+                            if e["wanted_t"] >= want_itv:
                                 e["wanted"] = True
                             break
 
@@ -2192,17 +2592,14 @@ def run_sim(
         ]
         alive_ops = [o for o in ops if o.alive]
 
-        # Originium Ice Crystal periodic cold pulse
+        # Originium Ice Crystal periodic cold pulse (range & cold_dur from stage_meta)
         if frost_crystals:
             for fc in frost_crystals:
                 if t >= fc["next_t"] - 1e-9:
                     fc["next_t"] += fc["cd"]
                     for aop in alive_ops:
-                        if (
-                            aop.alive
-                            and abs(aop.x - fc["x"]) + abs(aop.y - fc["y"]) <= 2
-                        ):
-                            aop.apply_cold(10.0)
+                        if aop.alive and aop.pos in fc["tiles"]:
+                            aop.apply_cold(fc["cold_dur"])
 
         # Dynamic tile-destruction skills (e.g. FrostNova IceShield):
         # Conservative worst-case: prioritize destroying tiles occupied by deployed operators within Chebyshev <= 2.5
@@ -2285,7 +2682,9 @@ def run_sim(
                     if o.aim_t >= max_aim - 1e-9 or pred_atk >= (
                         o.aim_target["hp"] + o.aim_target["def"]
                     ):
-                        d = phys_dmg(pred_atk, o.aim_target["def"]) * 1.15
+                        d = phys_dmg(pred_atk, o.aim_target["def"]) * o._talent_bb(
+                            "damage_scale", 1.15, 0
+                        )
                         o.aim_target["hp"] -= d
                         o.dmg_dealt += d
                         o.ammo -= 1
@@ -2378,6 +2777,9 @@ def run_sim(
                     for e in visible_enemies
                     if (int(round(e["x"])), int(round(e["y"]))) in rng
                 ]
+                agl_hi = o._talent_bb("atk_scale_hi", 0.35, 0)
+                agl_lo = o._talent_bb("atk_scale_lo", 0.25, 0)
+                agl_mass = int(round(o._talent_bb("mass_level", 3.0, 0)))
                 if o.skill_idx == 2 and o.sk_active:
                     if in_r:
                         in_r.sort(key=lambda x: x["rem_dist"])
@@ -2391,7 +2793,7 @@ def run_sim(
                                     else 0.0
                                 )
                             )
-                            ex = 0.35 if e["mass"] <= 3 else 0.25
+                            ex = agl_hi if e["mass"] <= agl_mass else agl_lo
                             d = arts_dmg(atk_val, eres) + arts_dmg(atk_val * ex, eres)
                             e["hp"] -= d
                             o.dmg_dealt += d
@@ -2422,7 +2824,7 @@ def run_sim(
                                     else 0.0
                                 )
                             )
-                            ex = 0.35 if e["mass"] <= 3 else 0.25
+                            ex = agl_hi if e["mass"] <= agl_mass else agl_lo
                             d = phys_dmg(atk_val * scale, e["def"]) + arts_dmg(
                                 atk_val * ex, eres
                             )
@@ -2454,7 +2856,7 @@ def run_sim(
                                 else 0.0
                             )
                         )
-                        ex = 0.35 if tgt["mass"] <= 3 else 0.25
+                        ex = agl_hi if tgt["mass"] <= agl_mass else agl_lo
                         d = phys_dmg(atk_val, tgt["def"]) + arts_dmg(atk_val * ex, eres)
                         tgt["hp"] -= d
                         o.dmg_dealt += d
@@ -2469,7 +2871,10 @@ def run_sim(
                 ]
                 if in_r:
                     tgt = min(in_r, key=lambda x: (x["def"], x["rem_dist"]))
-                    d = phys_dmg(atk_val, tgt["def"]) * (1.15 if tgt["wanted"] else 1.0)
+                    want_mul = o._talent_bb("damage_scale", 1.15, 0)
+                    d = phys_dmg(atk_val, tgt["def"]) * (
+                        want_mul if tgt["wanted"] else 1.0
+                    )
                     tgt["hp"] -= d
                     o.dmg_dealt += d
                     o.atk_cd = interval
@@ -2624,7 +3029,11 @@ def run_sim(
                             and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
                             <= rad
                         ):
-                            eff_d = max(0.0, e2["def"] - 90.0)
+                            eff_d = max(
+                                0.0,
+                                e2["def"]
+                                - o._talent_bb("def_penetrate_fixed", 90.0, 0),
+                            )
                             d = phys_dmg(atk_val, eff_d) + aftershocks * phys_dmg(
                                 atk_val * 0.5, eff_d
                             )
@@ -2719,8 +3128,11 @@ def run_sim(
                         else (None, False)
                     )
                 if tgt:
-                    o.sakiko_notes = min(10, o.sakiko_notes + 1)
-                    def_pen = 0.03 * o.sakiko_notes
+                    max_notes = int(round(o._talent_bb("max_cnt", 10.0, 0)))
+                    o.sakiko_notes = min(max_notes, o.sakiko_notes + 1)
+                    def_pen = (
+                        o._talent_bb("def_penetrate_ratio", 0.03, 0) * o.sakiko_notes
+                    )
                     hits = 2 if o.sakiko_fever_t > 0 else 1
                     for _ in range(hits):
                         d = phys_dmg(
@@ -2784,7 +3196,8 @@ def run_sim(
                         else 1.0
                     )
                     for tgt in tgts:
-                        eres = max(0.0, tgt["res"] - 12.0) * (
+                        res_pen = o._talent_bb("magic_resist_penetrate_fixed", 12.0, 0)
+                        eres = max(0.0, tgt["res"] - res_pen) * (
                             1.0
                             - (
                                 tgt["res_debuff_val"]
@@ -2907,18 +3320,12 @@ def run_sim(
                     strike_scale = float(o.bb.get("atk_scale", 1.0))
                     strike_hits = max(1, int(o.bb.get("times", 1)))
 
+                sub_dmg = ctx.sub_prof_dmg_types.get(o.sub_prof)
                 is_arts = (
-                    o.profession == "CASTER"
-                    or o.sub_prof
-                    in (
-                        "slower",
-                        "artsfghter",
-                        "mystic",
-                        "chain",
-                        "phalanx",
-                        "splashcaster",
-                        "blastcaster",
-                    )
+                    sub_dmg == "MAGICAL"
+                    or o.profession == "CASTER"
+                    or (sub_dmg is None and o.sub_prof in _LEGACY_ARTS_SUBPROFS)
+                    or (o.sub_prof == "phalanx" and o.sk_active)
                     or (o.sub_prof == "artsprotector" and o.sk_active)
                 )
                 is_splash = o.sub_prof in ("splashcaster", "aoesniper", "siegesniper")
@@ -3113,12 +3520,18 @@ def run_sim(
                             e["beam_t"] = bcfg["dur"]
                             e["beam_tick"] = 1.0  # first tick immediately on lock
                             continue
-            # Native enemy_1070_iced (虚幻) bomb skill: no regular auto-attack, 5s CD/initCD,
-            # targets last-deployed non-flying op in range, deals 100% ARTS AoE (8-neighbor) + 10s cold.
+            # Dynamic bomb-only ranged drone skill (prefabKey == "bomb", e.g. enemy_1070_iced)
             if e.get("_native_bomb"):
-                e["_bomb_cd"] = max(0.0, e.get("_bomb_cd", 5.0) - dt)
+                bcfg = e.get("bomb_cfg") or {
+                    "cd": 5.0,
+                    "cold_dur": 10.0,
+                    "range_r": float(e.get("range_r", 2.5)),
+                    "splash_r": 1.5,
+                    "dmg_type": "MAGIC",
+                }
+                e["_bomb_cd"] = max(0.0, e.get("_bomb_cd", bcfg["cd"]) - dt)
                 if e["_bomb_cd"] <= 1e-9:
-                    bomb_r = float(e.get("skill_range_r", e.get("range_r", 2.5)))
+                    bomb_r = float(e.get("skill_range_r", bcfg["range_r"]))
                     cands = [
                         o
                         for o in alive_ops
@@ -3133,7 +3546,7 @@ def run_sim(
                             if (
                                 sop.alive
                                 and math.hypot(sop.x - tgt.x, sop.y - tgt.y)
-                                <= 1.5 + 1e-6
+                                <= bcfg["splash_r"] + 1e-6
                             ):
                                 att = (
                                     e
@@ -3142,13 +3555,14 @@ def run_sim(
                                 )
                                 sop.take_damage(
                                     e["atk"],
-                                    "MAGIC",
+                                    bcfg["dmg_type"],
                                     alive_ops,
                                     attacker=att,
                                     reflect_ranged=False,
                                 )
                                 if sop.alive:
-                                    sop.apply_cold(10.0)
+                                    if bcfg["cold_dur"] > 0:
+                                        sop.apply_cold(bcfg["cold_dur"])
                                 else:
                                     deaths.append(
                                         (
@@ -3161,7 +3575,7 @@ def run_sim(
                                     for be in sop.blocked:
                                         be["blocked_by"] = None
                                     sop.blocked = []
-                        e["_bomb_cd"] = 5.0
+                        e["_bomb_cd"] = bcfg["cd"]
                 continue
             e_aspd = 70.0 if e["cold_t"] > 0 else 100.0
             e["atk_cd"] = max(0.0, e["atk_cd"] - dt)
@@ -3221,13 +3635,11 @@ def run_sim(
                                 sop.blocked = []
                     else:
                         att = None if e["invincible_t"] > 0 else e
-                        _ek = e.get("key")
-                        _ice_mul = 1.0
-                        if tgt_op.freeze_t > 0:
-                            if _ek == "enemy_1069_icebrk":
-                                _ice_mul = 2.5
-                            elif _ek in ("enemy_1065_snwolf", "enemy_1064_snsbr"):
-                                _ice_mul = 1.5
+                        _ice_mul = (
+                            float(e.get("frozen_atk_scale", 1.0))
+                            if tgt_op.freeze_t > 0
+                            else 1.0
+                        )
                         eff_dmg_atk = dmg_atk * _ice_mul
                         tgt_op.take_damage(
                             eff_dmg_atk,
@@ -3236,10 +3648,11 @@ def run_sim(
                             attacker=att,
                             reflect_ranged=reflect_ranged,
                         )
-                        if tgt_op.alive and e.get("key") == "enemy_1068_snmage":
+                        cold_cfg = e.get("cold_attack_cfg")
+                        if tgt_op.alive and cold_cfg:
                             e["_atk_cnt"] = e.get("_atk_cnt", 0) + 1
-                            if e["_atk_cnt"] % 3 == 0:
-                                tgt_op.apply_cold(10.0)
+                            if e["_atk_cnt"] % cold_cfg["every"] == 0:
+                                tgt_op.apply_cold(cold_cfg["cold_dur"])
                         if not tgt_op.alive:
                             deaths.append(
                                 (
@@ -3327,6 +3740,7 @@ def run_stress_matrix(
     cm_stat_mul=1.0,
     cms=(False, True),
     enemy_modifier=None,
+    apply_runes="auto",
     ranged_pad=0.0,
     tick_hook=None,
     max_t=360.0,
@@ -3346,6 +3760,7 @@ def run_stress_matrix(
                         skill_lv=slv,
                         cm_stat_mul=cm_stat_mul,
                         enemy_modifier=enemy_modifier,
+                        apply_runes=apply_runes,
                         ranged_pad=ranged_pad,
                         tick_hook=tick_hook,
                         action_lag=lag,

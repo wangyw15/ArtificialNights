@@ -12,7 +12,27 @@ Step 2 通用关卡波次时间轴、咽喉统计与远程敌人射程安全位�
 import argparse
 import json
 import math
+import os
 from collections import Counter, deque
+
+try:
+    from artificial_nights.stage_data import (
+        discover_stage_dir_assets,
+        discover_stage_enemies,
+        discover_stage_meta,
+        load_stage_meta,
+        resolve_stage_token_insts,
+        rotate_range_grids,
+    )
+except ImportError:
+    from stage_data import (
+        discover_stage_dir_assets,
+        discover_stage_enemies,
+        discover_stage_meta,
+        load_stage_meta,
+        resolve_stage_token_insts,
+        rotate_range_grids,
+    )
 
 
 def to_maa(pos, rows):
@@ -92,7 +112,35 @@ def parse_route(route, rows, walkable, dirs=((1, 0), (-1, 0), (0, 1), (0, -1))):
     return sp, ep, motion, segs
 
 
-def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120):
+def analyze_stage(
+    level_path,
+    enemies_path=None,
+    top_chokes=8,
+    max_timeline_rows=120,
+    stage_meta_path=None,
+):
+    if os.path.isdir(level_path):
+        assets = discover_stage_dir_assets(level_path)
+        if not assets["normal_level"]:
+            raise FileNotFoundError(f"未在目录 {level_path} 中找到 level.json")
+        level_path = str(assets["normal_level"])
+        if enemies_path is None and assets["enemies"]:
+            enemies_path = str(assets["enemies"])
+        if stage_meta_path is None and assets["stage_meta"]:
+            stage_meta_path = str(assets["stage_meta"])
+    if enemies_path is None:
+        auto_e = discover_stage_enemies(level_path)
+        if auto_e is None:
+            raise FileNotFoundError(
+                f"未指定 enemies_json 且未能从 {level_path} 同目录自动发现 enemies.json"
+            )
+        enemies_path = str(auto_e)
+    if stage_meta_path is None:
+        auto_m = discover_stage_meta(level_path)
+        if auto_m is not None:
+            stage_meta_path = str(auto_m)
+    stage_meta = load_stage_meta(stage_meta_path)
+
     with open(level_path, encoding="utf-8") as f:
         lv = json.load(f)
     with open(enemies_path, encoding="utf-8") as f:
@@ -425,11 +473,15 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                     f"      ({x:2d},{y:2d}) [{bt:<6}]{slp_tag:<8} min_d={md:.2f} | exposed_path~={exp:.1f} tiles"
                 )
 
-    # Predefined directional traps / ballistas line-of-fire analysis
-    token_insts = (lv.get("predefines") or {}).get("tokenInsts") or []
+    # Predefined directional traps / devices coverage (dynamically read rangeGrids from stage_meta)
+    resolved_insts = resolve_stage_token_insts(lv, stage_meta)
     dir_map = {"LEFT": (-1, 0), "RIGHT": (1, 0), "UP": (0, -1), "DOWN": (0, 1)}
     dir_tokens = [
-        tk for tk in token_insts if (tk.get("direction") or "").upper() in dir_map
+        tk
+        for tk in resolved_insts
+        if tk["direction"] in dir_map
+        or (tk.get("active_skill") or {}).get("rangeGrids")
+        or (tk.get("unit") or {}).get("rangeGrids")
     ]
     if dir_tokens:
         # Map alias -> (branch_name, phase_idx) if activated via branches
@@ -446,14 +498,15 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
         tile_threats = {pt: [] for pt in dep_map}
         print("\n--- Predefined Devices / Traps Coverage ---")
         for tk in dir_tokens:
-            alias = tk.get("alias") or (tk.get("inst") or {}).get(
-                "characterKey", "token"
-            )
-            ckey = (tk.get("inst") or {}).get("characterKey", "")
-            bx, by = to_maa(tk["position"], rows)
-            dstr = tk["direction"].upper()
-            dx, dy = dir_map[dstr]
-            hidden = bool(tk.get("hidden", False))
+            alias = tk["alias"]
+            ckey = tk["key"]
+            bx, by = tk["pos"]
+            dstr = tk["direction"]
+            hidden = tk["hidden"]
+            ask = tk.get("active_skill") or {}
+            unit = tk.get("unit") or {}
+            rng_grids = ask.get("rangeGrids") or unit.get("rangeGrids") or []
+            rng_id = ask.get("rangeId") or unit.get("rangeId") or ""
             ph_info = alias_phase.get(alias)
             ph_tag = (
                 f"{ph_info[0]}#P{ph_info[1]}"
@@ -461,8 +514,27 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                 else ("HIDDEN_UNUSED" if hidden else "INIT_ACTIVE")
             )
             hit_deps = []
-            if ckey == "trap_010_frosts":
-                # Originium Ice Crystal: rangeId x-1 (Manhattan distance <= 2 diamond)
+            desc_txt = unit.get("description") or ""
+            is_friendly = ckey == "trap_237_hlnpcb" or (
+                ask.get("skillType") == "MANUAL" and "伤害" not in desc_txt
+            )
+            if rng_grids and ckey != "trap_007_ballis":
+                covered = rotate_range_grids(rng_grids, (bx, by), dstr, cols, rows)
+                for cx, cy in sorted(covered):
+                    if (cx, cy) in dep_map:
+                        hit_deps.append((cx, cy))
+                        if not is_friendly and ph_tag != "HIDDEN_UNUSED":
+                            tile_threats[(cx, cy)].append(
+                                (
+                                    ph_info[1] if ph_info else -1,
+                                    alias,
+                                    rng_id or "RANGE",
+                                )
+                            )
+                shape_tag = f"{rng_id or 'rng'}({'ally' if is_friendly else dstr})"
+                if is_friendly:
+                    ph_tag = "FRIENDLY_SUPPORT"
+            elif ckey == "trap_010_frosts":
                 for cx in range(max(0, bx - 2), min(cols, bx + 3)):
                     for cy in range(max(0, by - 2), min(rows, by + 3)):
                         if abs(cx - bx) + abs(cy - by) <= 2 and (cx, cy) in dep_map:
@@ -477,7 +549,6 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                                 )
                 shape_tag = "x-1(r<=2)"
             elif ckey == "trap_237_hlnpcb":
-                # Friendly Caretaker Performer (act42side): rangeId x-2 (21-tile support aura, NOT hostile)
                 for cx in range(max(0, bx - 2), min(cols, bx + 3)):
                     for cy in range(max(0, by - 2), min(rows, by + 3)):
                         if (
@@ -488,7 +559,8 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                             hit_deps.append((cx, cy))
                 shape_tag = "x-2(ally)"
                 ph_tag = "FRIENDLY_SUPPORT"
-            else:
+            elif dstr in dir_map:
+                dx, dy = dir_map[dstr]
                 cx, cy = bx + dx, by + dy
                 while 0 <= cx < cols and 0 <= cy < rows:
                     if (cx, cy) in dep_map:
@@ -500,8 +572,10 @@ def analyze_stage(level_path, enemies_path, top_chokes=8, max_timeline_rows=120)
                     cx += dx
                     cy += dy
                 shape_tag = dstr
+            else:
+                shape_tag = dstr
             print(
-                f"  {alias:<20} ({ckey}) @({bx:2d},{by:2d}) {shape_tag:<9} [{ph_tag:<16}] -> hits deployables: {hit_deps}"
+                f"  {alias:<20} ({ckey}) @({bx:2d},{by:2d}) {shape_tag:<12} [{ph_tag:<16}] -> hits deployables: {hit_deps}"
             )
 
         safe_all = sorted(pt for pt, th in tile_threats.items() if not th)
@@ -525,8 +599,21 @@ def main():
     p = argparse.ArgumentParser(
         description="明日方舟关卡波次、咽喉与远程射程通用分析器"
     )
-    p.add_argument("level_json", help="temp/level_*.json 路径")
-    p.add_argument("enemies_json", help="temp/enemies_*.json 路径")
+    p.add_argument(
+        "level_json",
+        help="关卡 level.json 路径，或关卡目录（如 temp/homework/9-12）",
+    )
+    p.add_argument(
+        "enemies_json",
+        nargs="?",
+        default=None,
+        help="enemies.json 路径（传入 temp/homework/<关卡> 或其 level.json 时可省略自动发现）",
+    )
+    p.add_argument(
+        "--stage-meta",
+        default=None,
+        help="meta.json 路径（省略时自动从同目录发现）",
+    )
     p.add_argument(
         "--top-chokes", type=int, default=8, help="显示前 N 个高流量地面咽喉"
     )
@@ -537,6 +624,7 @@ def main():
         args.enemies_json,
         top_chokes=args.top_chokes,
         max_timeline_rows=args.max_rows,
+        stage_meta_path=args.stage_meta,
     )
 
 
