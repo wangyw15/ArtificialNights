@@ -242,12 +242,12 @@ def main():
         sys.exit(
             f"[setup] 未找到个人干员箱: {args.box}\n"
             "请打开 MAA -> 小工具 -> 干员识别 -> 导出到 JSON，保存到 user/Arknights_OperBox_Export.json，"
-            "然后运行 python -B data/scripts/extract_data.py --check-env 检查环境。"
+            "然后运行 uv run python -B src/artificial_nights/extract_data.py --check-env 检查环境。"
         )
     if not os.path.exists(args.ops_full):
         sys.exit(
             f"[setup] 未找到干员解析缓存: {args.ops_full}\n"
-            "请先运行 python -B data/scripts/extract_data.py --box 生成缓存（首次使用可先运行 --check-env）。"
+            "请先运行 uv run python -B src/artificial_nights/extract_data.py --box 生成缓存（首次使用可先运行 --check-env）。"
         )
 
     with open(args.box, encoding="utf-8-sig") as f:

@@ -1,4 +1,4 @@
-# 干员机制与 `skill_usage` 档案目录（`data/doc/arknights/operators/`）
+# 干员机制与 `skill_usage` 档案目录（`doc/arknights/operators/`）
 
 > 返回上级目录：[明日方舟本体机制目录](../README.md) | [按职业浏览](../professions/README.md) | [知识库总目录](../../README.md)
 

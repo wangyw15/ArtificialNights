@@ -6,7 +6,7 @@
 
 ## 环境要求
 
-- **Python 3.9+**（仅依赖标准库，无需安装额外依赖包）
+- **Python 3.13+**（推荐使用 **[uv](https://docs.astral.sh/uv/)** 依据 [pyproject.toml](pyproject.toml) / [uv.lock](uv.lock) 管理虚拟环境与依赖；核心四步离线工具链仅依赖标准库，亦可直接用 Python 运行）
 - **[MAA (MaaAssistantArknights)](https://github.com/MaaAssistantArknights/MaaAssistantArknights)**（用于导出干员箱并导入运行生成的作业 JSON）
 - **支持 `AGENTS.md` 的 AI Coding Agent**（如 Antigravity、Claude Code、Codex、Cursor 等）
 
@@ -30,7 +30,7 @@
   ```
 - **其他来源**：任意自行解包、镜像下载，或使用 `git sparse-checkout` 仅检出 `excel/` 与 `levels/` 的目录均可。
 
-新建 `user/` 目录并将模板 [data/template/config.example.json](data/template/config.example.json) 复制为 `user/config.json`，把 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（Windows 路径在 JSON 中请使用 `\\` 或 `/`）：
+新建 `user/` 目录并将模板 [template/config.example.json](template/config.example.json) 复制为 `user/config.json`，把 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（Windows 路径在 JSON 中请使用 `\\` 或 `/`）：
 
 ```json
 {
@@ -52,14 +52,19 @@
 ### 第 3 步：运行环境自检并初始化缓存
 
 ```bash
+# 0.（推荐）同步 uv 虚拟环境与依赖
+uv sync
+
 # 1. 检查个人配置、干员箱及本地 gamedata 核心表可读性
-python -B data/scripts/extract_data.py --check-env --verify-gamedata
+uv run python -B src/artificial_nights/extract_data.py --check-env --verify-gamedata
 
 # 2. 解析个人干员箱，生成 user/owned_operators_full.json 与 user/owned_operators_summary.txt
-python -B data/scripts/extract_data.py --box
+uv run python -B src/artificial_nights/extract_data.py --box
 ```
 
 看到 `[READY]` 即表示配置完成。
+
+> 提示：核心四步离线工具链仅依赖 Python 标准库；如未使用 `uv`，可将上述命令前的 `uv run ` 省略，直接运行 `python -B src/artificial_nights/...`。
 
 ---
 
@@ -77,19 +82,38 @@ Agent 会严格按照 [AGENTS.md](AGENTS.md) 中的四步工作流提取真实�
 
 ```bash
 # 环境自检（仅检查工作区内配置、干员箱与缓存状态）
-python -B data/scripts/extract_data.py --check-env
+uv run python -B src/artificial_nights/extract_data.py --check-env
 
 # 同步个人干员箱缓存 + 提取指定关卡（含普通与突袭 #f#）至 temp/
-python -B data/scripts/extract_data.py --box --stage 6-5
+uv run python -B src/artificial_nights/extract_data.py --box --stage 6-5
 
 # 查看指定干员在当前练度下的详细技能数值与黑板参数
-python -B data/scripts/extract_data.py --core-bb 圣聆初雪 斩业星熊
+uv run python -B src/artificial_nights/extract_data.py --core-bb 圣聆初雪 斩业星熊
 
 # 分析关卡波次时间轴、高流量咽喉与远程敌人安全位
-python -B data/scripts/analyze_stage.py temp/level_main_06-05.json temp/enemies_6_5.json
+uv run python -B src/artificial_nights/analyze_stage.py temp/level_main_06-05.json temp/enemies_6_5.json
 
 # 批量校验 homework/ 下所有 MAA 作业的静态合规性
-python -B data/scripts/validate_homework.py
+uv run python -B src/artificial_nights/validate_homework.py
+```
+
+---
+
+## 目录结构
+
+```text
+ArtificialNights/
+├── AGENTS.md                       # AI Agent 规则、首次配置检查与四步工作流
+├── README.md                       # 项目说明与首次使用引导
+├── pyproject.toml                  # 项目元数据与依赖配置（uv / Python >=3.13）
+├── .python-version                 # Python 版本声明（3.13）
+├── uv.lock                         # uv 依赖锁文件
+├── src/artificial_nights/          # 核心 Python 包与四步工具链
+├── doc/                            # 明日方舟本体机制与 MAA 知识库
+├── template/                       # 通用配置与 MAA 作业模板
+├── user/                           # [已忽略] 个人配置、MAA 干员箱导出与解析缓存
+├── homework/                       # [已忽略] 本地生成的 MAA 作业成品
+└── temp/                           # [已忽略] 单次关卡临时提取与仿真脚本
 ```
 
 ---
@@ -113,13 +137,13 @@ python -B data/scripts/validate_homework.py
 
 - **真实游戏数据驱动**：直接读取解包 `gamedata`（`excel/` 与 `levels/`）及个人干员箱导出，精确计算属性插值、潜能加成、天赋、攻击范围与技能黑板数值，不凭记忆臆测新/异格干员机制。
 - **任意数据源兼容**：根目录直接面向 `gamedata`（包含 `excel/` 与 `levels/`），兼容 `Kengxxiao/ArknightsGameData`、`ArknightsAssets/ArknightsGamedata` 及其他解包或精简检出源。
-- **四步闭环自动化工具链（纯 Python 标准库，零第三方依赖）**：
+- **四步闭环自动化工具链（位于 `src/artificial_nights/`，核心离线流程零第三方依赖）**：
   1. `extract_data.py`：环境自检、干员箱增量解析（`sha256` 校验）、普通/突袭关卡与预置装置提取。
   2. `analyze_stage.py`：波次精确时间轴、高流量地面咽喉统计、远程敌人欧氏射程安全位分析。
   3. `sim_core.py`：离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 盲开执行器，内置 20+ 核心干员模型。
   4. `validate_homework.py`：MAA 作业静态合规校验（JSON 语法、拥有状态、技能解锁、`AUTO` 技能 `skill_usage` 避坑、普通/突袭双部署上限与地块匹配）。
 - **高容错摆完挂机压测**：默认覆盖 **普通/突袭 × 技能 Lv7/Lv4 × 操作延迟（`action_lag`）× 盲开点击延迟（`click_delay`）× 等长路径分歧**，不依赖专三或模组。
-- **个人数据与通用资产彻底隔离**：所有个人配置与账号干员箱在 `user/`、本地生成的作业在 `homework/`、临时分析文件在 `temp/`，均已通过 `.gitignore` 忽略；`data/` 仅包含可复用的不可变模板、知识库与脚本。
+- **个人数据与通用资产彻底隔离**：所有个人配置与账号干员箱在 `user/`、本地生成的作业在 `homework/`、临时分析文件在 `temp/`，均已通过 `.gitignore` 忽略；`src/`、`doc/` 与 `template/` 仅包含可复用的源码、知识库与模板。
 
 ---
 

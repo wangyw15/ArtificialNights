@@ -1,4 +1,4 @@
-# 职业与分支机制索引（`data/doc/arknights/professions/`）
+# 职业与分支机制索引（`doc/arknights/professions/`）
 
 > 返回上级目录：[明日方舟本体机制目录](../README.md) | [干员单文件总表](../operators/README.md) | [知识库总目录](../../README.md)
 

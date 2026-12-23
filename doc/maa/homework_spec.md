@@ -1,6 +1,6 @@
 # MAA 作业文件格式与 `skill_usage` 铁律
 
-> 返回目录：[MAA 作业与运行期机制知识库](../README.md)
+> 返回目录：[MAA 作业与运行期机制知识库](./README.md) | [知识库总目录](../README.md)
 
 ## 1. 文件格式与必填字段
 - 完整字段注释参考 [homework.jsonc](../../template/homework.jsonc)，标准 JSON 最小骨架参考 [homework_minimal.json](../../template/homework_minimal.json)。

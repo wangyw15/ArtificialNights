@@ -37,7 +37,7 @@ def load_ops_db(path=DEFAULT_OPS_DB):
     if not os.path.exists(path):
         raise FileNotFoundError(
             f"未找到个人干员解析缓存 {path}。首次使用请先运行 "
-            "`python -B data/scripts/extract_data.py --check-env` 按引导配置环境并执行 `--box`。"
+            "`uv run python -B src/artificial_nights/extract_data.py --check-env` 按引导配置环境并执行 `--box`。"
         )
     with open(path, encoding="utf-8") as f:
         data = json.load(f)

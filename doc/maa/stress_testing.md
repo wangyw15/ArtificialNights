@@ -1,10 +1,10 @@
 # 四档及极限压测通关标准
 
-> 返回目录：[MAA 作业与运行期机制知识库](../README.md)
+> 返回目录：[MAA 作业与运行期机制知识库](./README.md) | [知识库总目录](../README.md)
 
 一个作业定稿前，必须**直接解析最终生成的 `homework/<关卡>.json`** 通过以下检验：
 
-## 1. 静态合规（`data/scripts/validate_homework.py`）
+## 1. 静态合规（`src/artificial_nights/validate_homework.py`）
 - JSON 语法合法、编队 `<= 12`、全员已拥有且技能已解锁；
 - `AUTO` 技能 `skill_usage == 0`；
 - 坐标合法且 `buildableType` 匹配、避开突袭 `global_forbid_location` 禁用地块；

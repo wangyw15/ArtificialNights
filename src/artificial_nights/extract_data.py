@@ -40,7 +40,7 @@ def format_gamedata_guide(config_path=DEFAULT_CONFIG):
         "     - https://github.com/Kengxxiao/ArknightsGameData        （路径：zh_CN/gamedata）\n"
         "     - https://github.com/ArknightsAssets/ArknightsGamedata  （路径：cn/gamedata）\n"
         "     - 或其他解包来源 / 仅检出 excel/ 与 levels/ 的自定义 gamedata 目录\n"
-        f"  2. 复制 data/template/config.example.json 为 {rel_cfg}，将 arknights_gamedata_dir 指向本地 gamedata 根目录，例如：\n"
+        f"  2. 复制 template/config.example.json 为 {rel_cfg}，将 arknights_gamedata_dir 指向本地 gamedata 根目录，例如：\n"
         '     {"arknights_gamedata_dir": "D:\\\\Project\\\\ArknightsGameData\\\\zh_CN\\\\gamedata"}\n'
         '     或 {"arknights_gamedata_dir": "D:\\\\Project\\\\ArknightsGamedata\\\\cn\\\\gamedata"}\n'
         "     （也可通过 --gamedata 或环境变量 ARKNIGHTS_GAMEDATA_DIR 覆盖）"
@@ -53,7 +53,7 @@ def format_box_guide(box_path=DEFAULT_BOX):
         "【首次使用引导 - 导出个人干员箱】\n"
         "  1. 打开 MAA -> 小工具 -> 干员识别 -> 导出到 JSON。\n"
         f"  2. 将导出的 Arknights_OperBox_Export.json 放到 {rel_box}。\n"
-        "  3. 运行 python -B data/scripts/extract_data.py --box 生成个人干员解析缓存。"
+        "  3. 运行 uv run python -B src/artificial_nights/extract_data.py --box 生成个人干员解析缓存。"
     )
 
 
@@ -180,13 +180,13 @@ def check_environment(config_path=DEFAULT_CONFIG, box_path=DEFAULT_BOX, cli_game
         if "box" in setup_missing:
             print(format_box_guide(box_path))
         print("\n配置完成后请运行：")
-        print("  python -B data/scripts/extract_data.py --check-env --verify-gamedata")
-        print("  python -B data/scripts/extract_data.py --box")
+        print("  uv run python -B src/artificial_nights/extract_data.py --check-env --verify-gamedata")
+        print("  uv run python -B src/artificial_nights/extract_data.py --box")
         return 1
 
     if need_sync:
         print("\n下一步：请运行以下命令生成/同步个人干员解析缓存：")
-        print("  python -B data/scripts/extract_data.py --box")
+        print("  uv run python -B src/artificial_nights/extract_data.py --box")
         return 2
 
     print("\n[READY] 环境全部就绪，可以直接开始关卡数据提取与攻略制作。")
@@ -834,7 +834,7 @@ def dump_core_bb(names):
     if not os.path.exists(cache_path):
         sys.exit(
             f"[core-bb] 未找到干员解析缓存: {cache_path}\n"
-            "请先运行 python -B data/scripts/extract_data.py --check-env 检查环境并执行 --box 生成缓存。"
+            "请先运行 uv run python -B src/artificial_nights/extract_data.py --check-env 检查环境并执行 --box 生成缓存。"
         )
     with open(cache_path, encoding="utf-8") as f:
         ops = {o["name"]: o for o in json.load(f)["operators"]}

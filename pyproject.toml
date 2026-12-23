@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "artificial-nights"
+version = "0.1.0"
+description = "基于明日方舟解包数据与个人 MAA 干员箱，辅助生成并压测 MAA 自动战斗作业的工具链"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [
+    { name = "wangyw15" },
+]
+requires-python = ">=3.13"
+dependencies = [
+    "httpx2>=2.18.1",
+]
+
+[project.scripts]
+an-extract = "artificial_nights.extract_data:main"
+an-analyze = "artificial_nights.analyze_stage:main"
+an-validate = "artificial_nights.validate_homework:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/artificial_nights"]

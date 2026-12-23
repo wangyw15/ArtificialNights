@@ -1,23 +1,43 @@
 # 首次使用环境检查与引导（每次新对话最先执行）
 
-每次开始新对话或处理任何关卡请求前，**先在沙箱内运行** `python -B data/scripts/extract_data.py --check-env` 检查个人环境是否就绪：
+### 第 0 步：准备 Python 虚拟环境与依赖（`pyproject.toml`）
+
+项目要求 **Python >= 3.13**，全部依赖统一在根目录 `pyproject.toml` 的 `[project].dependencies` 中声明。首次运行或当前工作区尚无可用虚拟环境（`.venv/`）时，按以下优先级创建虚拟环境并安装依赖（若需联网下载依赖，仅将依赖安装命令在沙箱外执行）：
+
+1. **首选 `uv`**：检测到 `uv` 可用时，运行 `uv sync`（自动依据 `.python-version`、`pyproject.toml` 与 `uv.lock` 创建 `.venv` 并安装项目与依赖）；后续通过 `uv run python -B ...` 运行脚本。
+2. **回退至其他环境/包管理器**：若无 `uv`，依次回退至本地可用的其他管理器（如 `pdm`、`poetry`、`hatch`、`conda`/`mamba`/`pixi` 等）：
+   - 支持 PEP 621 `pyproject.toml` 的管理器直接从 `pyproject.toml` 创建环境并安装依赖（如 `pdm install`、`poetry install`、`hatch env create`）。
+   - **若所用包管理器不支持直接读取 `pyproject.toml`**（如 `conda`/`mamba`、旧版 `poetry` 等），先从 `pyproject.toml` 提取 `[project].dependencies` 生成该管理器支持的依赖列表到 `temp/`（不污染根目录，例如 `temp/requirements.txt` 或对应的 `temp/environment.yml`）：
+     ```bash
+     python -c "import tomllib, pathlib; deps = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['dependencies']; pathlib.Path('temp').mkdir(exist_ok=True); pathlib.Path('temp/requirements.txt').write_text('\n'.join(deps) + '\n', encoding='utf-8')"
+     ```
+     再用对应包管理器按生成的依赖列表完成安装。
+3. **最终兜底 Python 内置 `venv`**：上述管理器均不可用时，使用 `python -m venv .venv`（优先选用 Python 3.13+ 解释器）创建虚拟环境，再通过虚拟环境内的 `pip` 安装依赖：
+   - 优先执行 `.venv/Scripts/pip install -e .`（Linux/macOS 为 `.venv/bin/pip install -e .`）；
+   - 若当前 `pip` 不支持直接解析 `pyproject.toml` 或构建受限，先按上方方式生成 `temp/requirements.txt`，再执行 `.venv/Scripts/pip install -r temp/requirements.txt`（Linux/macOS 为 `.venv/bin/pip install -r temp/requirements.txt`）。
+   - 后续使用该虚拟环境内的解释器（`.venv/Scripts/python -B ...` 或 `.venv/bin/python -B ...`）执行全部脚本。
+
+### 第 1 步：检查个人配置与干员箱
+
+虚拟环境就绪后，每次开始新对话或处理任何关卡请求前，**先在沙箱内运行** `uv run python -B src/artificial_nights/extract_data.py --check-env`（使用其他虚拟环境时替换为对应虚拟环境中的 `python -B src/artificial_nights/extract_data.py --check-env`）检查个人环境是否就绪：
 
 - **若返回退出码 `1`（缺少个人配置或干员箱）**：**不要猜测干员练度或凭记忆硬打**，立即按以下清晰步骤引导用户完成首次配置（完整说明亦见 `README.md`），并暂停等待用户完成或提供路径：
-  1. **配置明日方舟本地 `gamedata` 目录（`user/config.json`）**：
+  1. **确认 Python 虚拟环境与依赖就绪**：按上方“第 0 步”优先通过 `uv sync`（无 `uv` 则依次回退至其他环境管理器或 `python -m venv .venv`，按 `pyproject.toml` 安装依赖）完成环境创建。
+  2. **配置明日方舟本地 `gamedata` 目录（`user/config.json`）**：
      - 提示用户准备包含 `excel/` 与 `levels/` 的国服 `gamedata` 目录（可使用任意数据来源，例如从以下任一开源仓库加 `--depth 1` clone 到本地，或仅检出 `excel/` 与 `levels/`）：
        - `https://github.com/Kengxxiao/ArknightsGameData`（目录：`zh_CN/gamedata`）
        - `https://github.com/ArknightsAssets/ArknightsGamedata`（目录：`cn/gamedata`）
-     - 提示用户复制 `data/template/config.example.json` 为 `user/config.json`，将 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（例如 `D:\\Project\\ArknightsGameData\\zh_CN\\gamedata`、`D:\\Project\\ArknightsGamedata\\cn\\gamedata` 或其他来源的 `gamedata` 路径）；也可以请用户直接告知本地路径由你代为写入，或在用户同意后协助执行 `git clone`。
-  2. **导出个人干员箱（`user/Arknights_OperBox_Export.json`）**：
+     - 提示用户复制 `template/config.example.json` 为 `user/config.json`，将 `arknights_gamedata_dir` 指向本地 `gamedata` 根目录（例如 `D:\\Project\\ArknightsGameData\\zh_CN\\gamedata`、`D:\\Project\\ArknightsGamedata\\cn\\gamedata` 或其他来源的 `gamedata` 路径）；也可以请用户直接告知本地路径由你代为写入，或在用户同意后协助执行 `git clone`。
+  3. **导出个人干员箱（`user/Arknights_OperBox_Export.json`）**：
      - 提示用户打开 **MAA → 小工具 → 干员识别 → 导出到 JSON**，并将导出的 `Arknights_OperBox_Export.json` 保存到 `user/Arknights_OperBox_Export.json`。
-  3. **完成初始化与校验**：
-     - 以上两项就绪后，运行 `python -B data/scripts/extract_data.py --box` 生成 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（若读取外部游戏数据目录需要跳过沙箱，仅该单次只读提取命令在沙箱外执行）。
-- **若返回退出码 `2`（配置与干员箱均已存在，仅解析缓存缺失或过期）**：直接运行 `python -B data/scripts/extract_data.py --box` 同步缓存后继续任务。
+  4. **完成初始化与校验**：
+     - 以上各项就绪后，运行 `uv run python -B src/artificial_nights/extract_data.py --box` 生成 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（若读取外部游戏数据目录需要跳过沙箱，仅该单次只读提取命令在沙箱外执行）。
+- **若返回退出码 `2`（配置与干员箱均已存在，仅解析缓存缺失或过期）**：直接运行 `uv run python -B src/artificial_nights/extract_data.py --box` 同步缓存后继续任务。
 - **若返回退出码 `0`（全部就绪）**：直接进入标准工作流。
 
 # 明日方舟数据
 
-根目录（`gamedata`）：由 `user/config.json` 中的 `arknights_gamedata_dir` 配置（模板见 `data/template/config.example.json`），直接指向包含 `excel/` 与 `levels/` 的 `gamedata` 目录；可使用来自不同来源的国服解包数据（如 `Kengxxiao/ArknightsGameData` 的 `zh_CN/gamedata`、`ArknightsAssets/ArknightsGamedata` 的 `cn/gamedata` 或其他解包源）。
+根目录（`gamedata`）：由 `user/config.json` 中的 `arknights_gamedata_dir` 配置（模板见 `template/config.example.json`），直接指向包含 `excel/` 与 `levels/` 的 `gamedata` 目录；可使用来自不同来源的国服解包数据（如 `Kengxxiao/ArknightsGameData` 的 `zh_CN/gamedata`、`ArknightsAssets/ArknightsGamedata` 的 `cn/gamedata` 或其他解包源）。
 
 核心数据文件（均相对于 `arknights_gamedata_dir`）：
 - **关卡表**：`excel/stage_table.json`（用于将关卡 code 如 `6-1`/`6-2` 与 `stageId`、突袭关 `#f#` 及 `levelId` 关联）
@@ -47,11 +67,11 @@
 - **读取注意**：
   - `user/Arknights_OperBox_Export.json` 包含 **UTF-8 BOM**，Python 读取必须使用 `encoding="utf-8-sig"`。
   - 导出文件包含 `id`、`name`、`elite`、`level`、`own`、`potential`、`rarity`，**不含技能等级与模组信息**；设计攻略时须同时按技能 7 级和保守 4 级校核，不依赖专三或模组。
-  - 每次新对话先检查 `user/Arknights_OperBox_Export.json` 修改时间/校验值（`user/owned_operators_full.json` 含 `source_meta` 记录 sha256），若已更新须运行 `python -B data/scripts/extract_data.py --box` 重建 `user/` 下缓存。
+  - 每次新对话先检查 `user/Arknights_OperBox_Export.json` 修改时间/校验值（`user/owned_operators_full.json` 含 `source_meta` 记录 sha256），若已更新须运行 `uv run python -B src/artificial_nights/extract_data.py --box` 重建 `user/` 下缓存。
 
 # MAA 作业示例与格式规范
 
-- 参考模板：`data/template/homework.jsonc`（完整字段说明）、`data/template/homework_minimal.json`（标准 JSON 最小骨架）；本地已生成的成品存放在 `homework/`（不纳入 Git 跟踪）。
+- 参考模板：`template/homework.jsonc`（完整字段说明）、`template/homework_minimal.json`（标准 JSON 最小骨架）；本地已生成的成品存放在 `homework/`（不纳入 Git 跟踪）。
 - 最终生成的文件必须保存为标准 `json` 格式至 `homework/<关卡>.json`，**严禁注释或尾逗号**，MAA 不支持 `jsonc`。
 - 字段规范：
   - `stage_name`：使用唯一关卡 code（如 `"6-1"`、`"6-2"`）。
@@ -92,17 +112,21 @@ ArtificialNights/
 ├── AGENTS.md                       # AI Agent 规则、首次配置检查与四步工作流
 ├── README.md                       # 项目说明与首次使用引导
 ├── LICENSE                         # MIT 开源协议
-├── .gitignore                      # 忽略 user/、homework/、temp/ 与 Python 缓存
-├── data/                           # [只读/不可变] 通用模板、知识库与四步工具链
-│   ├── template/                   # 通用配置与 MAA 作业模板
-│   │   ├── config.example.json     # user/config.json 配置模板
-│   │   ├── homework.jsonc          # MAA 作业完整字段注释参考
-│   │   └── homework_minimal.json   # MAA 作业标准 JSON 最小合法骨架
-│   ├── doc/                        # 按主题拆分的知识库（先读 README.md 目录，按需读取章节）
-│   │   ├── README.md               # 知识库总目录索引
-│   │   ├── arknights/              # 明日方舟本体机制章节
-│   │   └── maa/                    # MAA 作业与运行期机制章节
-│   └── scripts/
+├── .gitignore                      # 忽略 user/、homework/、temp/ 与 Python 缓存/虚拟环境
+├── .python-version                 # Python 版本声明（3.13）
+├── pyproject.toml                  # 项目元数据与依赖配置（uv / Python >=3.13）
+├── uv.lock                         # uv 依赖锁文件
+├── doc/                            # [只读/不可变] 按主题拆分的知识库（先读 README.md 目录，按需读取章节）
+│   ├── README.md                   # 知识库总目录索引
+│   ├── arknights/                  # 明日方舟本体机制章节
+│   └── maa/                        # MAA 作业与运行期机制章节
+├── template/                       # [只读/不可变] 通用配置与 MAA 作业模板
+│   ├── config.example.json         # user/config.json 配置模板
+│   ├── homework.jsonc              # MAA 作业完整字段注释参考
+│   └── homework_minimal.json       # MAA 作业标准 JSON 最小合法骨架
+├── src/
+│   └── artificial_nights/          # [只读/不可变] 核心 Python 包与四步工具链
+│       ├── __init__.py             # 包初始化文件
 │       ├── extract_data.py         # Step 1：环境自检、干员箱与关卡数据提取
 │       ├── analyze_stage.py        # Step 2：波次时间轴、咽喉与远程安全位分析
 │       ├── sim_core.py             # Step 3：离散时间战斗仿真与 SkillDaemon 压测引擎
@@ -112,18 +136,18 @@ ArtificialNights/
 └── temp/                           # [本地临时 / 已 gitignore] 单次关卡临时提取与仿真脚本
 ```
 
-- **`data/`（可复用的不可变文件：通用模板、知识库与工具链，运行期只读、严禁写入个人数据或缓存）**：
-  - `data/template/config.example.json`：个人配置示例模板（复制为 `user/config.json` 后填入本地路径）
-  - `data/template/homework.jsonc`：MAA 作业完整字段参考模板
-  - `data/template/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
-  - `data/doc/README.md`：知识库总目录索引（按需定位下方章节文件）
-  - `data/doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro/README.md`、`special_mechanics/README.md`、`professions/README.md`、`operators/README.md` 及各自子文件）
-  - `data/doc/maa/`：MAA 作业与运行期机制章节（`coordinates_and_box.md`、`homework_spec.md`、`runtime_pitfalls.md`、`stress_testing.md`）
-  - `data/scripts/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`）
-  - `data/scripts/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器
-  - `data/scripts/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（支持全图鉴干员按职业分支 + `blackboard` 自动解析，并保留 20+ 预设干员精细模型与 `tick_hook` 扩展）
-  - `data/scripts/validate_homework.py`：Step 4 通用 MAA 作业静态合规校验器（支持单文件或批量校验 `homework/`）
-  - 运行脚本建议加 `-B`（`python -B ...`），避免在 `data/scripts/` 生成 `__pycache__`。
+- **`template/`、`doc/` 与 `src/artificial_nights/`（可复用的通用资产与工具链，运行期只读、严禁写入个人数据或缓存）**：
+  - `template/config.example.json`：个人配置示例模板（复制为 `user/config.json` 后填入本地路径）
+  - `template/homework.jsonc`：MAA 作业完整字段参考模板
+  - `template/homework_minimal.json`：标准 JSON 最小合法骨架（无注释）
+  - `doc/README.md`：知识库总目录索引（按需定位下方章节文件）
+  - `doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro/README.md`、`special_mechanics/README.md`、`professions/README.md`、`operators/README.md` 及各自子文件）
+  - `doc/maa/`：MAA 作业与运行期机制章节（`coordinates_and_box.md`、`homework_spec.md`、`runtime_pitfalls.md`、`stress_testing.md`）
+  - `src/artificial_nights/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`）
+  - `src/artificial_nights/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器
+  - `src/artificial_nights/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（支持全图鉴干员按职业分支 + `blackboard` 自动解析，并保留 20+ 预设干员精细模型与 `tick_hook` 扩展）
+  - `src/artificial_nights/validate_homework.py`：Step 4 通用 MAA 作业静态合规校验器（支持单文件或批量校验 `homework/`）
+  - 环境配置位于根目录 `pyproject.toml`、`.python-version` 与 `uv.lock`；推荐使用 `uv run python -B src/artificial_nights/...` 运行（加 `-B` 避免在 `src/artificial_nights/` 生成 `__pycache__`；四步离线工具链仅依赖标准库，未安装 `uv` 时亦可直接 `python -B ...` 运行）。
 - **`user/`（个人可变数据：本地路径配置、账号干员箱与派生缓存）**：
   - `user/config.json`：个人本地路径配置（`arknights_gamedata_dir`）
   - `user/Arknights_OperBox_Export.json` / `user/Arknights_OperBox_Export.md`：个人 MAA 干员箱导出
@@ -134,31 +158,31 @@ ArtificialNights/
 
 # 标准攻略与 MAA 作业生成工作流
 
-处理任何新关卡请求（如“怎么打 X-Y”或“给个 X-Y 的作业”）时，优先复用 `data/scripts/` 工具链，按以下 4 步闭环执行：
+处理任何新关卡请求（如“怎么打 X-Y”或“给个 X-Y 的作业”）时，优先复用 `src/artificial_nights/` 工具链，按以下 4 步闭环执行：
 
 ### Step 1：提取关卡与全量干员真实数据
-1. 运行 `python -B data/scripts/extract_data.py --box --stage <关卡code或名称>`（自动读取 `user/config.json` 中的 `arknights_gamedata_dir`），一次性导出：
+1. 运行 `uv run python -B src/artificial_nights/extract_data.py --box --stage <关卡code或名称>`（自动读取 `user/config.json` 中的 `arknights_gamedata_dir`），一次性导出：
    - 目标关卡（普通 + 突袭 `#f#`）完整 JSON、地图 ASCII（MAA 坐标）、地块类型、预置装置、所有敌人完整属性（含 `hpRecoveryPerSec`、`talentBlackboard`、`overwrittenData`、`damageType`、`rangeRadius`）、已翻转至 MAA 坐标的 `routes` 以及完整 `waves` 至 `temp/`。
    - 若 `user/Arknights_OperBox_Export.json` 有更新，自动重建 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（无变更则自动跳过并复用缓存）。
-2. 若读取外部游戏数据目录需要跳过沙箱，只将**单次只读提取命令**在沙箱外运行；后续全部时间轴分析、战斗模拟、作业校验均读取 `user/`、`data/` 与 `temp/` 文件在沙箱内完成。
-3. **强制纪律**：配队前必须以 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中当前账号的真实高练度干员为第一依据，绝不凭内置记忆臆测，也不局限或偏向于 `data/doc/arknights/operators/README.md` 中的预设干员名单（该文档仅作特殊机制与预设协同参考）。
+2. 若读取外部游戏数据目录需要跳过沙箱，只将**单次只读提取命令**在沙箱外运行；后续全部时间轴分析、战斗模拟、作业校验均读取 `user/`、`doc/`、`template/`、`src/` 与 `temp/` 文件在沙箱内完成。
+3. **强制纪律**：配队前必须以 `user/owned_operators_full.json` / `user/owned_operators_summary.txt` 中当前账号的真实高练度干员为第一依据，绝不凭内置记忆臆测，也不局限或偏向于 `doc/arknights/operators/README.md` 中的预设干员名单（该文档仅作特殊机制与预设协同参考）。
 
 ### Step 2：关卡波次、咽喉与仇恨分析
-1. 运行 `python -B data/scripts/analyze_stage.py temp/level_<xxx>.json temp/enemies_<xxx>.json`，统计总敌人数、分路构成、高流量咽喉以及各波敌人到达关键咽喉与蓝门的时刻。
-2. 按需查阅 `data/doc/arknights/` 核查特殊敌人机制（自回血、狂暴宿主持续掉血、高甲低抗、高抗低甲、飞行单位、精英罚站、突袭词条 `runes` 等）；编写与压测作业时按需查阅 `data/doc/maa/`。
+1. 运行 `uv run python -B src/artificial_nights/analyze_stage.py temp/level_<xxx>.json temp/enemies_<xxx>.json`，统计总敌人数、分路构成、高流量咽喉以及各波敌人到达关键咽喉与蓝门的时刻。
+2. 按需查阅 `doc/arknights/` 核查特殊敌人机制（自回血、狂暴宿主持续掉血、高甲低抗、高抗低甲、飞行单位、精英罚站、突袭词条 `runes` 等）；编写与压测作业时按需查阅 `doc/maa/`。
 3. **远程敌人射程与仇恨核查**：查看分析器输出的远程敌人欧氏距离覆盖矩阵，通过**绝对安全位**、**后部署承伤位吸仇恨**与**奶量覆盖**，确保产费先锋与脆皮高台绝不暴毙。
 
 ### Step 3：配队设计与离散时间战斗模拟
 1. 配队策略：
    - **以当前账号干员箱实际高练度干员为优先**，结合关卡敌人抗性/护甲/空中/机制需求自由选人，优先构建**摆完挂机（`SkillDaemon`）**阵型，避免依赖极限卡轴或脆弱手操。
    - 尽量让一套阵型**同时通关普通与突袭（`difficulty: 3`）**（兼顾突袭的部署上限变化或敌方强化）。
-   - `data/doc/arknights/operators/README.md`（及 `professions/README.md`）中保留的职业特性、预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
-2. 在 `temp/` 中直接导入 `data/scripts/sim_core.py`（仅按需补充本关突袭词条 `enemy_modifier` 或特殊机制回调），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测。
+   - `doc/arknights/operators/README.md`（及 `doc/arknights/professions/README.md`）中保留的职业特性、预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
+2. 在 `temp/` 中导入 `src/artificial_nights/sim_core.py`（将 `src` 加入 `sys.path` 后 `from artificial_nights import sim_core`，或将 `src/artificial_nights` 加入 `sys.path` 后 `import sim_core`，仅按需补充本关突袭词条 `enemy_modifier` 或特殊机制回调），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测。
 3. **四档及延迟压测标准**：同时仿真 **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（并叠加 `action_lag`、`click_delay` 与等长路径平局分歧），全部达到 **100% 击杀、0 漏怪、0 阵亡** 且不依赖一次性复活/锁血兜底；若任何一档失败，调整站位、顺序或配队复测直到全过。
 
 ### Step 4：生成与自动化校验 MAA 作业
-1. 参照 `data/template/homework_minimal.json` 生成 `homework/<关卡>.json`（标准 JSON，无注释）。
-2. 运行 `python -B data/scripts/validate_homework.py homework/<关卡>.json --level temp/level_<普通>.json [--cm-level temp/level_<突袭>.json]` 执行静态合规校验，并在 `temp/` 中直接解析 `homework/<关卡>.json` 经 `sim_core.run_stress_matrix` 复跑四档压测，确认 0 漏怪 0 阵亡。
+1. 参照 `template/homework_minimal.json` 生成 `homework/<关卡>.json`（标准 JSON，无注释）。
+2. 运行 `uv run python -B src/artificial_nights/validate_homework.py homework/<关卡>.json --level temp/level_<普通>.json [--cm-level temp/level_<突袭>.json]` 执行静态合规校验，并在 `temp/` 中直接解析 `homework/<关卡>.json` 经 `sim_core.run_stress_matrix` 复跑四档压测，确认 0 漏怪 0 阵亡。
 3. 向用户交付清晰攻略（关卡要点、MAA 坐标 ASCII 站位图、编队与技能表、部署顺序）及 `homework/<关卡>.json` 文件路径。
 
 # 注意事项

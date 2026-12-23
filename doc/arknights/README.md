@@ -1,4 +1,4 @@
-# 明日方舟本体机制知识库（`data/doc/arknights/`）
+# 明日方舟本体机制知识库（`doc/arknights/`）
 
 > 返回上级目录：[知识库总目录](../README.md)
 
