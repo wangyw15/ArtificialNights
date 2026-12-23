@@ -148,7 +148,7 @@ ArtificialNights/
   0. `prts_plus.py` & `stage_resolver.py`：关卡名统一解析、MAA 作业站按干员箱检索与完整作业下载。
   1. `extract_data.py`：环境自检、干员箱增量解析（`sha256` 校验）、普通/突袭关卡与预置装置提取。
   2. `analyze_stage.py`：波次精确时间轴、高流量地面咽喉统计、远程敌人欧氏射程安全位分析。
-  3. `sim_core.py`：离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 盲开执行器，内置 20+ 核心干员模型。
+  3. `sim_core.py` & `operator_engine.py`：全干员数据驱动离散时间战斗仿真引擎（直接解析游戏解包天赋/技能黑板与子职业特性，配合少量 `charId` 增量行为钩子）与严格 MAA `SkillDaemon` 盲开执行器。
   4. `validate_homework.py`：MAA 作业静态合规校验（JSON 语法、拥有状态、技能解锁、`AUTO` 技能 `skill_usage` 避坑、普通/突袭双部署上限与地块匹配）。
 - **高容错摆完挂机压测**：默认覆盖 **普通/突袭 × 技能 Lv7/Lv4 × 操作延迟（`action_lag`）× 盲开点击延迟（`click_delay`）× 等长路径分歧**，不依赖专三或模组。
 - **个人数据与通用资产彻底隔离**：所有个人配置与账号干员箱在 `user/`、本地生成的作业在 `homework/`、临时分析文件在 `temp/`，均已通过 `.gitignore` 忽略；`src/`、`doc/` 与 `template/` 仅包含可复用的源码、知识库与模板。

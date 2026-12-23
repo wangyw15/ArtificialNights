@@ -4,12 +4,14 @@ Step 3 通用离散时间战斗仿真引擎与严格 MAA SkillDaemon 执行器�
 
 设计目标：
 - 从 user/owned_operators_full.json + temp/homework/<关卡名称>/{level.json,enemies.json,meta.json} 直接加载真实数据。
-- 动态解析预置装置（meta.json）、干员阵营（factions）、子职业伤害类型（gamedata_const）、
-  干员天赋 blackboard、敌方技能/天赋机制与标准突袭词条（runes），避免遇新关卡频繁改核心代码。
-- 内置 20+ 高频核心干员（含 2025/2026 新干员与异格干员）的精确机制模型，其余干员由通用分支引擎仿真。
+- 所有干员统一经由数据驱动引擎（operator_engine.parse_talent_profile / parse_skill_profile）直接消费
+  游戏解包数据（stats、subProfessionId、factions、talents[].blackboard、skills[].blackboard_*、
+  rangeGrids、gamedata_const 等），不依赖全局互斥的硬编码干员名单，更换任意干员箱均不会丢失数据。
+- 仅对极少数包含 Unity Prefab 专属状态机的干员通过 OPERATOR_HOOKS（以 canonical charId 注册）提供
+  最小增量行为覆写；其余干员及未覆写技能自动走通用数据驱动引擎。
 - 直接解析标准 MAA 作业 JSON，严格模拟 SkillDaemon 盲开（skill_usage=1 满费即开 + click_delay）
   以及操作延迟（action_lag）与寻路平局分歧（prefer_right）。
-- 支持 enemy_modifier 回调与 stat_overrides，便于各关快速接入特殊 Boss/活动机制或升练度消融实验。
+- 支持 enemy_modifier 回调、stat_overrides、tick_hook 与 register_operator_hook 扩展。
 """
 
 import copy
@@ -19,12 +21,38 @@ import os
 from collections import deque
 
 try:
+    from artificial_nights.operator_engine import (
+        _LEGACY_RHODES_ISLAND_OPS,
+        LEGACY_ARTS_SUBPROFS,
+        arts_dmg,
+        bb_lookup,
+        eff_enemy_res,
+        extend_range_grids,
+        get_operator_hook,
+        is_rhodes_island,
+        op_has_talent_key,
+        op_talent_bb,
+        parse_skill_profile,
+        parse_talent_profile,
+        phys_dmg,
+    )
+    from artificial_nights.operator_engine import (
+        OPERATOR_HOOKS as OPERATOR_HOOKS,
+    )
+    from artificial_nights.operator_engine import (
+        OperatorHook as OperatorHook,
+    )
+    from artificial_nights.operator_engine import (
+        is_laterano as is_laterano,
+    )
+    from artificial_nights.operator_engine import (
+        register_operator_hook as register_operator_hook,
+    )
     from artificial_nights.stage_data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
         discover_stage_meta,
         load_stage_meta,
-        op_has_faction,
         parse_forbidden_tiles,
         resolve_stage_token_cards,
         resolve_stage_token_insts,
@@ -32,12 +60,38 @@ try:
         rune_matches_difficulty,
     )
 except ImportError:
+    from operator_engine import (
+        _LEGACY_RHODES_ISLAND_OPS,
+        LEGACY_ARTS_SUBPROFS,
+        arts_dmg,
+        bb_lookup,
+        eff_enemy_res,
+        extend_range_grids,
+        get_operator_hook,
+        is_rhodes_island,
+        op_has_talent_key,
+        op_talent_bb,
+        parse_skill_profile,
+        parse_talent_profile,
+        phys_dmg,
+    )
+    from operator_engine import (
+        OPERATOR_HOOKS as OPERATOR_HOOKS,
+    )
+    from operator_engine import (
+        OperatorHook as OperatorHook,
+    )
+    from operator_engine import (
+        is_laterano as is_laterano,
+    )
+    from operator_engine import (
+        register_operator_hook as register_operator_hook,
+    )
     from stage_data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
         discover_stage_meta,
         load_stage_meta,
-        op_has_faction,
         parse_forbidden_tiles,
         resolve_stage_token_cards,
         resolve_stage_token_insts,
@@ -48,76 +102,9 @@ except ImportError:
 WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_OPS_DB = os.path.join(WORKSPACE, "user", "owned_operators_full.json")
 
-# 仅在旧版 v1 干员缓存缺少 factions/nationId 字段时的兜底名单；新版缓存优先通过 op_has_faction(data, "rhodes") 动态判定
-_LEGACY_RHODES_ISLAND_OPS = {
-    "阿米娅",
-    "凯尔希·思衡托",
-    "煌",
-    "迷迭香",
-    "白面鸮",
-    "末药",
-    "桃金娘",
-    "极境",
-    "卡缇",
-    "米格鲁",
-    "芬",
-    "克洛丝",
-    "炎熔",
-    "芙蓉",
-    "斑点",
-    "史尔特尔",
-    "予愿安洁莉娜",
-}
+# 兼容旧版 v1 干员缓存的兜底导出符号
 RHODES_ISLAND_OPS = _LEGACY_RHODES_ISLAND_OPS
-
-# 仅在旧版 v1 干员缓存缺少 game_const.subProfessionDamageTypePairs 时的兜底集合
-_LEGACY_ARTS_SUBPROFS = {
-    "slower",
-    "artsfghter",
-    "mystic",
-    "chain",
-    "phalanx",
-    "splashcaster",
-    "blastcaster",
-    "corecaster",
-    "funnel",
-    "primcaster",
-    "soulcaster",
-    "underminer",
-    "blessing",
-    "summoner",
-    "ritualist",
-}
-
-# 已内置专属精细逻辑的预设干员；其他所有干员自动按 subProfessionId + blackboard 通用引擎仿真
-SPECIALIZED_OPS = {
-    "圣聆初雪",
-    "艾雅法拉",
-    "蕾缪安",
-    "斩业星熊",
-    "凯尔希·思衡托",
-    "予愿安洁莉娜",
-    "丰川祥子",
-    "白面鸮",
-    "塞雷娅",
-    "煌",
-    "桃金娘",
-    "极境",
-    "德克萨斯",
-    "讯使",
-    "灰烬",
-    "能天使",
-    "迷迭香",
-    "末药",
-    "闪灵",
-    "卡缇",
-    "史尔特尔",
-    "米格鲁",
-    "星熊",
-    "角峰",
-    "芬",
-    "斑点",
-}
+_LEGACY_ARTS_SUBPROFS = LEGACY_ARTS_SUBPROFS
 
 
 def load_ops_db_with_const(path=DEFAULT_OPS_DB):
@@ -138,49 +125,10 @@ def load_ops_db(path=DEFAULT_OPS_DB):
     return ops_map
 
 
-def _is_rhodes_island(op_data):
-    if not isinstance(op_data, dict):
-        return False
-    if "factions" in op_data or "nationId" in op_data or "mainPower" in op_data:
-        return op_has_faction(op_data, "rhodes")
-    return op_data.get("name") in _LEGACY_RHODES_ISLAND_OPS
-
-
-def _bb_lookup(bb_list, key, default=None):
-    for item in bb_list or []:
-        if item.get("key") == key and item.get("value") is not None:
-            return float(item["value"])
-    return default
-
-
-def _op_talent_bb(op_data, key, default=None, talent_idx=None):
-    talents = (op_data or {}).get("talents") or []
-    if talent_idx is not None:
-        if 0 <= talent_idx < len(talents):
-            val = _bb_lookup(talents[talent_idx].get("blackboard"), key, None)
-            if val is not None:
-                return val
-        return default
-    for tl in talents:
-        val = _bb_lookup(tl.get("blackboard"), key, None)
-        if val is not None:
-            return val
-    return default
-
-
-def _op_has_talent_key(op_data, key):
-    for tl in (op_data or {}).get("talents") or []:
-        if _bb_lookup(tl.get("blackboard"), key, None) is not None:
-            return True
-    return False
-
-
-def phys_dmg(atk, edef):
-    return max(atk * 0.05, atk - max(0.0, edef))
-
-
-def arts_dmg(atk, eres):
-    return max(atk * 0.05, atk * (1.0 - max(0.0, eres) / 100.0))
+_is_rhodes_island = is_rhodes_island
+_bb_lookup = bb_lookup
+_op_talent_bb = op_talent_bb
+_op_has_talent_key = op_has_talent_key
 
 
 class StageContext:
@@ -990,6 +938,86 @@ class StageContext:
         return spawns
 
 
+def _aura_applies(src, dst, aura):
+    """判定在场友方干员 src 的天赋光环 aura 是否对目标干员 dst 生效。"""
+    if not src.alive or src.dream_sleeping:
+        return False
+    if aura.get("require_skill") and not src.sk_active:
+        return False
+    profs = aura.get("professions")
+    if profs and dst.profession not in profs:
+        return False
+    pos_req = aura.get("position")
+    if pos_req and dst.position != pos_req:
+        return False
+    if aura.get("flying_only") and not dst.is_flying():
+        return False
+    scope = aura.get("scope", "global")
+    if scope == "range":
+        return dst.pos in src.base_range
+    if scope == "around8":
+        return max(abs(dst.x - src.x), abs(dst.y - src.y)) <= 1
+    return True
+
+
+def _effective_deploy_cost(op_data, alive_ops, talent_cache):
+    """结合干员自身降费天赋与在场友方降费光环（如极境）计算真实部署费用。"""
+    nm = op_data["name"]
+    tp = talent_cache.get(nm)
+    if tp is None:
+        tp = parse_talent_profile(op_data)
+        talent_cache[nm] = tp
+    cost = float(op_data["stats"]["cost"]) + tp["static_cost_add"]
+    prof = op_data.get("profession")
+    pos = op_data.get("position")
+    for src in alive_ops:
+        if not src.alive or src.dream_sleeping:
+            continue
+        for aura in src.talent_profile["ally_auras"]:
+            cd = aura.get("cost_add", 0.0)
+            if not cd:
+                continue
+            if aura.get("require_skill") and not src.sk_active:
+                continue
+            profs = aura.get("professions")
+            if profs and prof not in profs:
+                continue
+            pos_req = aura.get("position")
+            if pos_req and pos != pos_req:
+                continue
+            cost += cd
+    return max(0.0, cost)
+
+
+def _sp_aura_for(dst, alive_ops):
+    """计算目标干员享受的最高在场自然技力回复光环（同类效果取最高）。"""
+    best = 0.0
+    for src in alive_ops:
+        if not src.alive or src.dream_sleeping:
+            continue
+        for sa in src.talent_profile["sp_auras"]:
+            profs = sa.get("professions")
+            if profs is None or dst.profession in profs:
+                if sa["rate"] > best:
+                    best = sa["rate"]
+    return best
+
+
+class _SimRuntime:
+    """传递给干员增量行为钩子的轻量化仿真运行时上下文。"""
+
+    def __init__(self, ctx, strict_kalts2_no_splash, heal_ally_fn):
+        self.ctx = ctx
+        self.strict_kalts2_no_splash = strict_kalts2_no_splash
+        self.heal_ally = heal_ally_fn
+        self.alive_ops = []
+        self.visible_enemies = []
+        self.snow_layers = {}
+        self.snow_timer = 0.0
+        self.t = 0.0
+        self.dt = 0.1
+
+
 class OperatorInstance:
     def __init__(
         self,
@@ -1003,11 +1031,13 @@ class OperatorInstance:
         skill_lv,
         deploy_order,
         t_deploy,
+        deploy_cost=None,
     ):
         self.ctx = ctx
         self.ops_db = ops_db
         self.name = name
         self.data = ops_db[name]
+        self.char_id = str(self.data.get("id") or "")
         self.elite = int(self.data.get("elite", 0))
         self.pos = tuple(pos)
         self.x, self.y = float(pos[0]), float(pos[1])
@@ -1018,28 +1048,39 @@ class OperatorInstance:
         self.deploy_order = deploy_order
         self.t_deploy = t_deploy
 
+        self.talent_profile = parse_talent_profile(self.data)
+        self.skill_profile = parse_skill_profile(self.data, skill_idx, skill_lv)
+        self.hook = get_operator_hook(self.data)
+        self.sim_mode = "data+hook" if self.hook is not None else "data"
+
         st = self.data["stats"]
+        tp = self.talent_profile
+        sp = self.skill_profile
+
         self.profession = self.data["profession"]
         self.sub_prof = self.data.get("subProfessionId")
         self.position = self.data["position"]
-        self.base_max_hp = float(st["maxHp"])
+        self.base_max_hp = float(st["maxHp"]) * (1.0 + tp["static_hp_mul"])
         self.base_atk = float(st["atk"])
         self.base_def = float(st["def"])
-        self.base_res = float(st["magicResistance"])
+        self.base_res = float(st["magicResistance"]) + tp["static_res_add"]
         self.base_bat = float(st["baseAttackTime"])
-        self.base_aspd = float(st["attackSpeed"])
-        self.base_block = int(st["blockCnt"])
-        self.cost = float(st["cost"])
+        self.base_aspd = float(st["attackSpeed"]) + tp["static_aspd_add"]
+        self.base_block = int(st["blockCnt"]) + tp["static_block_add"]
+        self.cost = (
+            float(deploy_cost)
+            if deploy_cost is not None
+            else max(0.0, float(st["cost"]) + tp["static_cost_add"])
+        )
 
-        # Static talent boosts (dynamically read from talents[].blackboard for current elite/potential)
-        if name == "凯尔希·思衡托":
-            self.base_max_hp *= 1.0 + self._talent_bb("max_hp", 0.25, 0)
-            self.base_def *= 1.0 + self._talent_bb("def", 0.25, 0)
-            self.base_block += int(round(self._talent_bb("block_cnt", 1.0, 0)))
-        elif name == "卡缇":
-            self.base_max_hp *= 1.0 + self._talent_bb("max_hp", 0.06, 0)
-        elif name == "能天使":
-            self.base_aspd += self._talent_bb("attack_speed", 6.0, 0)
+        # 常驻被动技能直接生效的生命上限加成（如维荻 S1）
+        if sp["passive_mode"] == "permanent" and (
+            sp["max_hp_mul"] != 0.0 or sp["max_hp_add"] != 0.0
+        ):
+            self.base_max_hp = max(
+                1.0,
+                self.base_max_hp * (1.0 + sp["max_hp_mul"]) + sp["max_hp_add"],
+            )
 
         self.max_hp = self.base_max_hp
         self.hp = self.max_hp
@@ -1052,7 +1093,7 @@ class OperatorInstance:
         self.blocked = []
         self.t_elapsed = 0.0
 
-        # Buffs / Shields / Revive flags
+        # 状态/护盾/特殊机制运行期槽位
         self.shields = 0
         self.barrier_hp = 0.0
         self.barrier_def_mul = 0.0
@@ -1078,47 +1119,38 @@ class OperatorInstance:
         self.blind_delay = 0.0
         self.dream_sleeping = (self.x, self.y) in ctx.sleep_tiles
         self.dream_sp = 0.0
+        self.bearer_heal_t = 0.0
 
-        sk = next(
-            (s for s in (self.data.get("skills") or []) if s["index"] == skill_idx),
-            None,
-        )
-        self.sk = sk
-        suf = "lv7" if skill_lv >= 7 else "lv4"
-        if sk is not None:
-            self.init_sp = float(sk[f"initSp_{suf}"] or 0.0)
-            self.sp_cost = float(sk[f"spCost_{suf}"] or 0.0)
-            self.dur = float(sk[f"duration_{suf}"] or 0.0)
-            self.sp_type = sk["spType"]
-            self.skill_type = sk["skillType"]
-            self.bb = {
-                item["key"]: item["value"]
-                for item in (sk[f"blackboard_{suf}"] or [])
-                if item.get("value") is not None
-            }
-        else:
-            self.init_sp = 0.0
-            self.sp_cost = 9999.0
-            self.dur = 0.0
-            self.sp_type = "INCREASE_WITH_TIME"
-            self.skill_type = "PASSIVE"
-            self.bb = {}
+        self.sk = sp["sk"]
+        self.init_sp = sp["init_sp"]
+        self.sp_cost = sp["sp_cost"]
+        self.dur = sp["dur"]
+        self.sp_type = sp["sp_type"]
+        self.skill_type = sp["skill_type"]
+        self.bb = sp["bb"]
 
         self.sp = self.init_sp
         self.charges = 0
-        self.max_charges = int(self.bb.get("ct", 1))
-        if name == "艾雅法拉" and skill_idx == 2:
-            # Talent 2: random sp_min..sp_max SP on deploy (conservative min = sp_min)
-            init_add = self._talent_bb("sp_min", 7.0)
-            while init_add >= self.sp_cost and self.charges < self.max_charges:
-                self.charges += 1
-                init_add -= self.sp_cost
-            self.sp = (
-                min(self.sp_cost, init_add) if self.charges < self.max_charges else 0.0
-            )
+        self.max_charges = sp["max_charges"]
+
+        # 通用部署即得技力天赋（如艾雅法拉 T1 保守取 sp_min、炎熔 T0）
+        if tp["deploy_init_sp"] > 0 and self.sp_cost > 0:
+            total_sp = self.sp + tp["deploy_init_sp"]
+            if self.max_charges > 1:
+                while total_sp >= self.sp_cost and self.charges < self.max_charges:
+                    self.charges += 1
+                    total_sp -= self.sp_cost
+                self.sp = (
+                    min(self.sp_cost, total_sp)
+                    if self.charges < self.max_charges
+                    else 0.0
+                )
+            else:
+                self.sp = min(self.sp_cost, total_sp)
 
         self.sk_active = False
         self.sk_rem = 0.0
+        self.sk_total_dur = 0.0
         self.ammo = 0
         self.aim_t = 0.0
         self.aim_target = None
@@ -1126,48 +1158,60 @@ class OperatorInstance:
         self.dmg_dealt = 0.0
         self.heal_done = 0.0
         self.sk_activations = 0
-        self.base_range = ctx.get_range(name, pos, direction, ops_db=ops_db)
-        self.skill_range = ctx.get_range(
-            name,
-            pos,
-            direction,
-            ctx.get_skill_grids(name, skill_idx, ops_db=ops_db),
-            ops_db=ops_db,
+
+        # 动态攻击范围与技能范围（统一支持天赋/技能的 ability_range_forward_extend）
+        base_grids = extend_range_grids(
+            self.data.get("rangeGrids") or [], tp["static_range_ext"]
         )
-        if name == "予愿安洁莉娜" and skill_idx == 3:
-            # S3「酸橙的心事」额外将周围 8 格视作攻击范围
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    nx, ny = self.x + dx, self.y + dy
-                    if 0 <= nx < ctx.cols and 0 <= ny < ctx.rows:
-                        self.skill_range.add((nx, ny))
+        raw_sk_grids = ctx.get_skill_grids(name, skill_idx, ops_db=ops_db)
+        sk_grids = extend_range_grids(
+            raw_sk_grids, tp["static_range_ext"] + sp["range_ext"]
+        )
+        self.base_range = ctx.get_range(name, pos, direction, base_grids, ops_db=ops_db)
+        self.skill_range = ctx.get_range(name, pos, direction, sk_grids, ops_db=ops_db)
+
+        # 部署触发型被动技能（如砾 S1/S2、予愿安洁莉娜 S1、斯卡蒂 S2、红 S1）
+        if sp["passive_mode"] in ("deploy_timed", "deploy_decay"):
+            p_dur = sp["passive_dur"]
+            if sp["passive_barrier_ratio"] > 0:
+                self.barrier_hp = self.max_hp * sp["passive_barrier_ratio"]
+                self.barrier_def_mul = 0.0
+                self.barrier_t = p_dur
+            if p_dur > 0:
+                self.sk_active = True
+                self.sk_rem = p_dur
+                self.sk_total_dur = p_dur
+
+        if self.hook is not None:
+            self.hook.on_init(self)
 
     def _talent_bb(self, key, default=None, talent_idx=None):
-        return _op_talent_bb(self.data, key, default=default, talent_idx=talent_idx)
+        return op_talent_bb(self.data, key, default=default, talent_idx=talent_idx)
 
     def _has_talent_key(self, key):
-        return _op_has_talent_key(self.data, key)
+        return op_has_talent_key(self.data, key)
+
+    def _skill_stat_factor(self):
+        """当前技能面板词条的生效系数（常规/永续为 1.0，部署衰减型被动按剩余时间线性衰减）。"""
+        sp = self.skill_profile
+        if sp["passive_mode"] == "permanent":
+            return 1.0
+        if not self.sk_active:
+            return 0.0
+        if sp["passive_mode"] == "deploy_decay" and self.sk_total_dur > 0:
+            return max(0.0, min(1.0, self.sk_rem / self.sk_total_dur))
+        return 1.0
 
     def is_flying(self):
-        if self.name == "凯尔希·思衡托":
+        if self.talent_profile["always_flying"]:
             return True
-        if self.name == "予愿安洁莉娜" and self.sk_active:
+        if self.sub_prof == "skywalker" and self.sk_active:
             return True
         return False
 
     def current_range(self):
-        if self.sk_active:
-            if self.name in (
-                "煌",
-                "白面鸮",
-                "凯尔希·思衡托",
-                "予愿安洁莉娜",
-                "艾雅法拉",
-                "圣聆初雪",
-            ):
-                return self.skill_range
-            if self.name not in SPECIALIZED_OPS and self.skill_range:
-                return self.skill_range
+        if self.sk_active and self.skill_range:
+            return self.skill_range
         return self.base_range
 
     def apply_cold(self, dur=10.0):
@@ -1182,252 +1226,242 @@ class OperatorInstance:
     def current_block(self):
         if not self.alive or self.freeze_t > 0:
             return 0
-        if (
-            self.name in ("桃金娘", "极境") or self.sub_prof == "bearer"
-        ) and self.sk_active:
-            return 0
-        if self.name == "予愿安洁莉娜" and self.sk_active:
+        if self.sub_prof in ("bearer", "skywalker") and self.sk_active:
             return 0
         blk = self.base_block
-        if self.name not in SPECIALIZED_OPS and self.sk_active:
-            blk += int(self.bb.get("block_cnt", 0))
+        if self.sk_active or self.skill_profile["passive_mode"] == "permanent":
+            blk += self.skill_profile["block_add"]
         return max(0, blk)
 
     def eff_atk(self, ops_alive=None):
-        mul = 1.0
-        if ops_alive and self.profession == "CASTER":
-            eyja = next(
-                (
-                    o
-                    for o in ops_alive
-                    if o.name == "艾雅法拉" and o.alive and not o.dream_sleeping
-                ),
-                None,
-            )
-            if eyja is not None:
-                mul += eyja._talent_bb("atk", 0.14, 0)
-        if ops_alive and self.is_flying():
-            agl = next(
-                (
-                    o
-                    for o in ops_alive
-                    if o.name == "予愿安洁莉娜"
-                    and o.alive
-                    and not o.dream_sleeping
-                    and o.elite >= 2
-                ),
-                None,
-            )
-            if agl is not None:
-                mul += agl._talent_bb("atk", 0.13, 1)
-        if self.name == "塞雷娅":
-            step = self._talent_bb("atk", 0.05 if self.elite >= 2 else 0.02, 0)
-            itv = max(1.0, self._talent_bb("interval", 20.0, 0))
-            max_st = int(round(self._talent_bb("max_stack_cnt", 5.0, 0)))
-            mul += step * min(max_st, int(self.t_elapsed // itv))
-        if self.name == "蕾缪安":
-            t2_itv = self._talent_bb("interval", 20.0, 1)
-            if self.t_elapsed >= t2_itv:
-                mul += self._talent_bb("atk", 0.10, 1)
-            if self.skill_idx == 2 and self.sk_active:
-                mul += self.bb.get("atk", 0.5)
-        if self.name == "斩业星熊":
-            min_ratio = self._talent_bb("min_hp_ratio", 0.3, 1)
-            max_lost = max(0.01, 1.0 - min_ratio)
-            lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
-            mul += self._talent_bb("min_atk", 0.35, 1) * (lost / max_lost)
-            if self.skill_idx == 1 and self.sk_active:
-                mul += self.bb.get("atk", 0.55)
-        if self.name == "煌" and self.skill_idx == 2 and self.sk_active:
-            mul += self.bb.get("atk", 0.7)
-        if self.name == "丰川祥子" and self.skill_idx == 2:
-            mul += self.bb.get("attack@atk", 0.75)
-        if self.name == "凯尔希·思衡托" and self.skill_idx in (1, 2) and self.sk_active:
-            mul += self.bb.get("atk", 0.75 if self.skill_idx == 1 else 1.25)
-        if self.name == "灰烬" and self.skill_idx == 1 and self.sk_active:
-            mul += self.bb.get("atk", 0.11)
-        if self.name == "予愿安洁莉娜" and self.skill_idx == 2 and self.sk_active:
-            mul += self.bb.get("atk", 1.35)
-        if self.name == "予愿安洁莉娜" and self.skill_idx == 3 and self.sk_active:
-            mul += self.bb.get("atk", 0.30 if self.skill_lv >= 7 else 0.20)
-        if self.name == "艾雅法拉" and self.skill_idx == 3 and self.sk_active:
-            mul += self.bb.get("atk", 0.85)
-        if self.name == "迷迭香" and self.skill_idx == 2 and self.sk_active:
-            mul += self.bb.get("atk", 0.30)
-        if self.name == "白面鸮" and self.skill_idx == 1 and self.sk_active:
-            mul += self.bb.get("atk", 0.70)
-        if self.name == "史尔特尔" and self.skill_idx == 2 and self.sk_active:
-            mul += self.bb.get("atk", 0.80)
-        if self.name == "斑点" and self.skill_idx == 1 and self.sk_active:
-            mul += self.bb.get("atk", 0.45)
-        if self.name not in SPECIALIZED_OPS and self.sk_active:
-            mul += float(self.bb.get("atk", 0.0))
+        tp = self.talent_profile
+        sp = self.skill_profile
+        mul = 1.0 + tp["static_atk_mul"]
+
+        if ops_alive:
+            for src in ops_alive:
+                for aura in src.talent_profile["ally_auras"]:
+                    am = aura.get("atk_mul", 0.0)
+                    if am and _aura_applies(src, self, aura):
+                        mul += am
+
+        for ts in tp["time_stacks"]:
+            if ts["atk"]:
+                stacks = min(ts["max_stacks"], int(self.t_elapsed // ts["interval"]))
+                mul += ts["atk"] * stacks
+
+        for db in tp["delayed_buffs"]:
+            if db["atk"] and self.t_elapsed >= db["delay"]:
+                mul += db["atk"]
+
+        for ten in tp["tenacity"]:
+            if ten["min_atk"]:
+                max_lost = max(0.01, 1.0 - ten["min_hp_ratio"])
+                lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
+                mul += ten["min_atk"] * (lost / max_lost)
+
+        for bb_cond in tp["block_buffs"]:
+            if bb_cond["atk"] and len(self.blocked) >= bb_cond["min_cnt"]:
+                mul += bb_cond["atk"]
+
+        sf = self._skill_stat_factor()
+        if sf > 0 and sp["atk_mul"]:
+            mul += sp["atk_mul"] * sf
+
+        if self.hook is not None:
+            mul += self.hook.modify_atk_mul(self, ops_alive)
+
         return self.base_atk * mul
 
     def eff_def(self, ops_alive=None):
-        mul = 1.0
+        tp = self.talent_profile
+        sp = self.skill_profile
+        mul = 1.0 + tp["static_def_mul"]
         flat = 0.0
+
         if ops_alive:
-            for o in ops_alive:
+            for src in ops_alive:
+                for aura in src.talent_profile["ally_auras"]:
+                    if not _aura_applies(src, self, aura):
+                        continue
+                    if aura.get("def_flat"):
+                        flat += aura["def_flat"]
+                    if aura.get("def_mul"):
+                        mul += aura["def_mul"]
                 if (
-                    o.name == "闪灵"
-                    and o.alive
-                    and not o.dream_sleeping
-                    and self.pos in o.base_range
+                    src.alive
+                    and not src.dream_sleeping
+                    and src.sk_active
+                    and src.skill_profile["ally_def_aura_mul"] > 0
+                    and self.pos in src.current_range()
                 ):
-                    flat += o._talent_bb("def", 40.0, 0)
-                    break
+                    mul += src.skill_profile["ally_def_aura_mul"]
+
         if self.barrier_t > 0:
             mul += self.barrier_def_mul
-        if self.name == "塞雷娅":
-            step = self._talent_bb("def", 0.04 if self.elite >= 2 else 0.02, 0)
-            itv = max(1.0, self._talent_bb("interval", 20.0, 0))
-            max_st = int(round(self._talent_bb("max_stack_cnt", 5.0, 0)))
-            mul += step * min(max_st, int(self.t_elapsed // itv))
-        if self.name == "斩业星熊" and self.skill_idx == 1 and self.sk_active:
-            mul += self.bb.get("def", 0.55)
-        if self.name == "煌" and self.skill_idx == 2 and self.sk_active:
-            mul += self.bb.get("def", 0.20)
-        if self.name == "圣聆初雪" and not self.sk_active:
-            mul += 2.0
-        if self.name == "讯使" and len(self.blocked) >= int(
-            round(self._talent_bb("cnt", 2.0, 0))
-        ):
-            mul += self._talent_bb("def", 0.11, 0)
-        if self.name == "米格鲁":
-            mul += self._talent_bb("def", 0.10, 0)
-            if self.skill_idx == 1 and self.sk_active:
-                mul += self.bb.get("def", 0.50)
-        if self.name == "星熊":
-            if self.skill_idx == 1 and self.sk_active:
-                mul += self.bb.get("def", 0.65)
-            elif self.skill_idx == 2:
-                mul += self.bb.get("def", 0.21)
-        if self.name not in SPECIALIZED_OPS:
-            if self.sub_prof == "phalanx" and not self.sk_active:
-                mul += 2.0
-            if self.sk_active:
-                mul += float(self.bb.get("def", 0.0))
-        return self.base_def * mul + flat
 
-    def eff_res(self):
+        for ts in tp["time_stacks"]:
+            if ts["def"]:
+                stacks = min(ts["max_stacks"], int(self.t_elapsed // ts["interval"]))
+                mul += ts["def"] * stacks
+
+        for db in tp["delayed_buffs"]:
+            if db["def"] and self.t_elapsed >= db["delay"]:
+                mul += db["def"]
+
+        for ten in tp["tenacity"]:
+            if ten["min_def"]:
+                max_lost = max(0.01, 1.0 - ten["min_hp_ratio"])
+                lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
+                mul += ten["min_def"] * (lost / max_lost)
+
+        for bb_cond in tp["block_buffs"]:
+            if bb_cond["def"] and len(self.blocked) >= bb_cond["min_cnt"]:
+                mul += bb_cond["def"]
+
+        if self.sub_prof == "phalanx" and not self.sk_active:
+            mul += 2.0
+
+        sf = self._skill_stat_factor()
+        if sf > 0 and sp["def_mul"]:
+            mul += sp["def_mul"] * sf
+
+        return max(0.0, self.base_def * mul + flat)
+
+    def eff_res(self, ops_alive=None):
+        tp = self.talent_profile
+        sp = self.skill_profile
         res = self.base_res
-        if self.name == "圣聆初雪" and not self.sk_active:
+
+        if ops_alive:
+            for src in ops_alive:
+                for aura in src.talent_profile["ally_auras"]:
+                    rf = aura.get("res_flat", 0.0)
+                    if rf and _aura_applies(src, self, aura):
+                        res += rf
+
+        if self.sub_prof == "phalanx" and not self.sk_active:
             res += 20.0
-        if self.name == "斩业星熊":
-            min_ratio = self._talent_bb("min_hp_ratio", 0.3, 1)
-            max_lost = max(0.01, 1.0 - min_ratio)
-            lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
-            res += self._talent_bb("min_magic_resistance", 50.0, 1) * (lost / max_lost)
-        if self.name == "角峰":
-            res += self._talent_bb("magic_resistance", 15.0, 0)
-            if self.skill_idx == 2 and self.sk_active:
-                res += self.bb.get("magic_resistance", 80.0)
-        if self.name not in SPECIALIZED_OPS:
-            if self.sub_prof == "phalanx" and not self.sk_active:
-                res += 20.0
-            if self.sk_active:
-                res += float(self.bb.get("magic_resistance", 0.0))
+
+        for ten in tp["tenacity"]:
+            if ten["min_res"]:
+                max_lost = max(0.01, 1.0 - ten["min_hp_ratio"])
+                lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
+                res += ten["min_res"] * (lost / max_lost)
+
+        sf = self._skill_stat_factor()
+        if sf > 0:
+            if sp["res_add"]:
+                res += sp["res_add"] * sf
+            if sp["res_mul"]:
+                res *= 1.0 + sp["res_mul"] * sf
+
         if self.freeze_t > 0:
             res -= 15.0
         return res
 
     def eff_aspd(self, ops_alive):
+        tp = self.talent_profile
+        sp = self.skill_profile
         aspd = self.base_aspd
-        if self.name == "蕾缪安" and self.skill_idx == 2 and self.sk_active:
-            aspd += self.bb.get("attack_speed", 65.0)
-        if self.name == "凯尔希·思衡托" and self.skill_idx == 1 and self.sk_active:
-            aspd += self.bb.get("attack_speed", 35.0)
-        if self.name not in SPECIALIZED_OPS and self.sk_active:
-            aspd += float(self.bb.get("attack_speed", 0.0))
-        if self.profession == "SNIPER":
-            ely = next(
-                (
-                    o
-                    for o in ops_alive
-                    if o.name == "极境"
-                    and o.alive
-                    and not o.dream_sleeping
-                    and o.sk_active
-                ),
-                None,
-            )
-            if ely is not None:
-                aspd += ely._talent_bb("attack_speed", 10.0, 0)
-        for o in ops_alive:
-            if (
-                o.name == "丰川祥子"
-                and o.alive
-                and not o.dream_sleeping
-                and self.pos in o.base_range
-            ):
-                aspd += o._talent_bb("attack_speed", 12.0, 1)
-                break
+
+        for ten in tp["tenacity"]:
+            if ten["min_aspd"]:
+                max_lost = max(0.01, 1.0 - ten["min_hp_ratio"])
+                lost = max(0.0, min(max_lost, 1.0 - self.hp / self.max_hp))
+                aspd += ten["min_aspd"] * (lost / max_lost)
+
+        sf = self._skill_stat_factor()
+        if sf > 0 and sp["aspd_add"]:
+            aspd += sp["aspd_add"] * sf
+
+        if ops_alive:
+            for src in ops_alive:
+                for aura in src.talent_profile["ally_auras"]:
+                    aa = aura.get("aspd_add", 0.0)
+                    if aa and _aura_applies(src, self, aura):
+                        aspd += aa
+
         if self.cold_t > 0:
             aspd -= 30.0
         return max(10.0, aspd)
 
     def eff_bat(self):
+        sp = self.skill_profile
         bat = self.base_bat
-        if self.name == "白面鸮" and self.skill_idx == 2 and self.sk_active:
-            bat += self.bb.get("base_attack_time", -1.9)
-        if self.name == "予愿安洁莉娜" and self.skill_idx == 2 and self.sk_active:
-            bat += self.bb.get("base_attack_time", -0.8)
-        if self.name == "灰烬" and self.skill_idx == 2 and self.sk_active:
-            bat += self.bb.get("base_attack_time", -0.8)
-        if self.name == "艾雅法拉" and self.skill_idx == 3 and self.sk_active:
-            bat += self.bb.get("base_attack_time", -1.1)
-        if self.name == "迷迭香" and self.skill_idx == 2 and self.sk_active:
-            bat += self.bb.get("base_attack_time", 0.5)
-        if self.name not in SPECIALIZED_OPS and self.sk_active:
-            bat += float(self.bb.get("base_attack_time", 0.0))
+        if self._skill_stat_factor() > 0:
+            bat = bat * sp["bat_mul"] + sp["bat_add"]
         return max(0.1, bat)
 
+    def _apply_skill_max_hp(self, active):
+        sp = self.skill_profile
+        if sp["passive_mode"] == "permanent":
+            return
+        if sp["max_hp_mul"] == 0.0 and sp["max_hp_add"] == 0.0:
+            return
+        if active:
+            old_max = max(1.0, self.max_hp)
+            self.max_hp = max(
+                1.0,
+                self.base_max_hp * (1.0 + sp["max_hp_mul"]) + sp["max_hp_add"],
+            )
+            if "立即恢复所有生命" in sp["desc"]:
+                self.hp = self.max_hp
+            else:
+                self.hp = min(self.max_hp, self.hp * (self.max_hp / old_max))
+        else:
+            self.max_hp = self.base_max_hp
+            self.hp = min(self.hp, self.max_hp)
+
+    def deactivate_skill(self):
+        self.sk_active = False
+        self.sk_rem = 0.0
+        self._apply_skill_max_hp(False)
+        if self.skill_profile["retreat_on_end"]:
+            self.alive = False
+            self.retreated = True
+            for be in self.blocked:
+                be["blocked_by"] = None
+            self.blocked = []
+
     def activate_skill(self):
+        sp = self.skill_profile
         self.sk_active = True
         self.sk_activations += 1
         self.sp = 0.0
-        if self.name == "卡缇" and self.skill_idx == 1:
-            scale = self.bb.get("hp_ratio", 0.4 if self.skill_lv >= 7 else 0.3)
-            self.hp = min(self.max_hp, self.hp + self.max_hp * scale)
+
+        # 瞬发自回血技能（如卡缇 S1）
+        if sp["instant_self_heal_ratio"] > 0 and self.dur == 0.0:
+            self.hp = min(
+                self.max_hp, self.hp + self.max_hp * sp["instant_self_heal_ratio"]
+            )
             self.sk_active = False
             self.sk_rem = 0.0
             return
-        if self.name == "蕾缪安" and self.skill_idx == 2:
-            t2_itv = self._talent_bb("interval", 20.0, 1)
-            extra_ammo = int(round(self._talent_bb("add_count", 1.0, 1)))
-            self.ammo = int(self.bb.get("attack@trigger_time", 6)) + (
-                extra_ammo if self.t_elapsed >= t2_itv else 0
+
+        if self.hook is not None and self.hook.on_activate_skill(self):
+            return
+
+        self._apply_skill_max_hp(True)
+
+        if sp["ammo_count"] > 0:
+            extra_ammo = sum(
+                db["add_ammo"]
+                for db in self.talent_profile["delayed_buffs"]
+                if db["add_ammo"] and self.t_elapsed >= db["delay"]
             )
-            self.aim_t = 0.0
-            self.aim_target = None
+            self.ammo = sp["ammo_count"] + extra_ammo
             self.sk_rem = 9999.0
-        elif self.name == "凯尔希·思衡托" and self.skill_idx == 2:
-            self.ammo = int(self.bb.get("attack@trigger_time", 10))
-            self.sk_rem = 9999.0
-        elif self.name == "予愿安洁莉娜" and self.skill_idx == 2:
-            self.chant = self.bb.get("chant_duration", 2.5)
-            self.lev_applied = False
-            self.sk_rem = self.dur
-            for be in self.blocked:
-                be["blocked_by"] = None
-            self.blocked = []
-        elif self.name == "予愿安洁莉娜" and self.skill_idx == 3:
-            self.ammo = int(
-                self.bb.get("attack@trigger_time", 31 if self.skill_lv >= 7 else 30)
-            )
-            self.sk_rem = 9999.0
-            for be in self.blocked:
-                be["blocked_by"] = None
-            self.blocked = []
-        elif self.name == "灰烬" and self.skill_idx == 2:
-            self.ammo = 31
-            self.sk_rem = 9999.0
-            self.flash_pending = True
         elif self.dur < 0:
             self.sk_rem = 99999.0
         else:
             self.sk_rem = self.dur
+            self.sk_total_dur = self.dur
+
+        if self.current_block() == 0 and self.blocked:
+            for be in self.blocked:
+                be["blocked_by"] = None
+            self.blocked = []
 
     def take_damage(
         self, raw_dmg, dmg_type, ops_alive, attacker=None, reflect_ranged=False
@@ -1438,7 +1472,7 @@ class OperatorInstance:
             self.shields -= 1
             return 0.0
         edef = self.eff_def(ops_alive)
-        eres = self.eff_res()
+        eres = self.eff_res(ops_alive)
         if getattr(self, "weak_node_active", False):
             edef *= 0.5
             eres *= 0.5
@@ -1447,19 +1481,19 @@ class OperatorInstance:
             if dmg_type == "PHYSIC"
             else (arts_dmg(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
         )
-        if self.name == "星熊" and self.elite >= 1 and dmg_type in ("PHYSIC", "MAGIC"):
-            dmg *= 1.0 - self._talent_bb("prob", 0.15, 0)
-        if (
-            self.name == "予愿安洁莉娜"
-            and self.skill_idx == 3
-            and self.sk_active
-            and attacker is not None
-            and attacker.get("motion") == "FLY"
-            and dmg_type in ("PHYSIC", "MAGIC")
-        ):
-            dmg *= 1.0 - float(
-                self.bb.get("damage_resistance", 0.60 if self.skill_lv >= 7 else 0.55)
+
+        # 通用无条件物理/法术闪避或抵挡天赋（如星熊、12F、杜林，按期望减伤计算）
+        tp = self.talent_profile
+        if dmg_type == "PHYSIC" and tp["phys_dodge"] > 0:
+            dmg *= 1.0 - tp["phys_dodge"]
+        elif dmg_type == "MAGIC" and tp["arts_dodge"] > 0:
+            dmg *= 1.0 - tp["arts_dodge"]
+
+        if self.hook is not None:
+            dmg = self.hook.modify_incoming_damage(
+                self, dmg, dmg_type, attacker, ops_alive
             )
+
         if self.barrier_t > 0 and self.barrier_hp > 0:
             abs_d = min(self.barrier_hp, dmg)
             self.barrier_hp -= abs_d
@@ -1473,57 +1507,27 @@ class OperatorInstance:
             if self.skill_type == "AUTO" and self.sp >= self.sp_cost:
                 self.activate_skill()
 
-        if (
-            self.name == "斩业星熊"
-            and self.skill_idx == 1
-            and self.sk_active
-            and attacker is not None
-        ):
+        # 通用常驻反伤被动（如星熊 S2 荆棘）
+        sp = self.skill_profile
+        if sp["passive_reflect_scale"] > 0 and attacker is not None:
             is_melee_hit = (not attacker["ranged"]) or (attacker["blocked_by"] == self)
             if is_melee_hit or reflect_ranged:
-                scale = self.bb.get("atk_scale", 1.3)
-                eres_a = attacker["res"] * (
-                    1.0
-                    - (
-                        attacker["res_debuff_val"]
-                        if attacker["res_debuff_t"] > 0
-                        else 0.0
-                    )
+                ref_dmg = phys_dmg(
+                    self.eff_atk(ops_alive) * sp["passive_reflect_scale"],
+                    attacker["def"],
                 )
-                ref_dmg = arts_dmg(self.eff_atk(ops_alive) * scale, eres_a)
                 attacker["hp"] -= ref_dmg
                 self.dmg_dealt += ref_dmg
 
-        if self.name == "圣聆初雪" and attacker is not None:
-            c_dur = self._talent_bb("cold", 1.5, 1)
-            if attacker["cold_t"] > 0:
-                attacker["freeze_t"] = max(attacker["freeze_t"], c_dur)
-            attacker["cold_t"] = max(attacker["cold_t"], c_dur)
-        if self.name == "圣聆初雪" and self.hp <= 0 and not self.sbell_revive_used:
-            self.sbell_revive_used = True
-            self.hp = self.max_hp * self._talent_bb("hp_ratio", 1.0, 1)
-            self.sbell_self_freeze_t = self._talent_bb("freeze", 4.0, 1)
-
-        if (
-            self.name == "煌"
-            and self.hp > 0
-            and self.hp < self.max_hp * self._talent_bb("hp_ratio", 0.25, 0)
-            and not self.huang_revive_used
-        ):
-            self.huang_revive_used = True
-            heal_r = self._talent_bb("huang_t_1[heal].hp_ratio", 0.5, 0)
-            self.hp = min(self.max_hp, self.hp + self.max_hp * heal_r)
-            self.huang_lock_t = self._talent_bb("huang_t_1[lock].duration", 3.0, 0)
-        if self.name == "煌" and self.huang_lock_t > 0:
-            lock_min = self._talent_bb("huang_t_1[lock].min_hp_ratio", 0.5, 0)
-            self.hp = max(self.hp, self.max_hp * lock_min)
+        if self.hook is not None:
+            self.hook.on_damage_taken(
+                self, dmg, dmg_type, attacker, ops_alive, reflect_ranged
+            )
 
         if self.hp < self.min_hp:
             self.min_hp = self.hp
             self.min_hp_pct = self.hp / self.max_hp
         if self.hp <= 0:
-            if self.name == "斩业星熊":
-                self.hsgma_ego_triggered = True
             self.alive = False
             self.dead = True
         return dmg
@@ -1649,14 +1653,14 @@ def run_sim(
     eff_max_life = rune_info["max_life"] if auto_global_runes else int(ctx.max_life)
     forbidden_tiles = rune_info["forbidden_tiles"]
 
+    talent_cache = {}
     dp = float(eff_init_cost)
-    if "德克萨斯" in oper_cfg and "德克萨斯" in ops_db:
-        tx_data = ops_db["德克萨斯"]
-        tx_e = int(tx_data.get("elite", 0))
-        tx_dp = _op_talent_bb(
-            tx_data, "cost", 2.0 if tx_e >= 2 else (1.0 if tx_e >= 1 else 0.0)
-        )
-        dp += tx_dp
+    for nm in oper_cfg:
+        if nm in ops_db:
+            tp = parse_talent_profile(ops_db[nm])
+            talent_cache[nm] = tp
+            if tp["squad_init_dp"] > 0:
+                dp += tp["squad_init_dp"]
 
     ops = []
     deploy_counter = 0
@@ -1669,8 +1673,6 @@ def run_sim(
     deaths = []
     action_log = []
 
-    snow_layers = {}
-    snow_timer = 0.0
     t = 0.0
     total_enemies = len(spawns)
     hook_state = {"extra": {}}
@@ -1832,6 +1834,11 @@ def run_sim(
         healer.heal_done += amt
         if ally.dream_sleeping and was_inj:
             ally.dream_sp += 1.0
+        sp_bonus = healer.talent_profile["sp_on_heal"]
+        if sp_bonus > 0 and was_inj and not ally.sk_active and not ally.dream_sleeping:
+            ally.sp = min(ally.sp_cost, ally.sp + sp_bonus)
+
+    sim_rt = _SimRuntime(ctx, strict_kalts2_no_splash, _heal_ally)
 
     while t <= max_t:
         if multi_wave and cur_wave + 1 < num_waves:
@@ -1931,11 +1938,8 @@ def run_sim(
                 cond_ok = False
             if atype == "Deploy":
                 nm = a["name"]
-                base_cost = float(ops_db[nm]["stats"]["cost"])
-                if ops_db[nm]["profession"] == "SNIPER":
-                    ely = next((o for o in ops if o.name == "极境" and o.alive), None)
-                    if ely is not None:
-                        base_cost += ely._talent_bb("value", -1.0, 0)
+                cur_alive = [o for o in ops if o.alive]
+                base_cost = _effective_deploy_cost(ops_db[nm], cur_alive, talent_cache)
                 if t < card_boom_locks.get(nm, -1.0) - 1e-9:
                     cond_ok = False
                 if (
@@ -1945,7 +1949,7 @@ def run_sim(
                     cond_ok = False
                 if dp < base_cost - 1e-9 or (
                     not ops_db[nm].get("instant_consume", False)
-                    and sum(1 for o in ops if o.alive) >= char_limit
+                    and len(cur_alive) >= char_limit
                 ):
                     cond_ok = False
             elif atype == "Skill":
@@ -1982,13 +1986,10 @@ def run_sim(
                 if act_wait_t >= need_wait - 1e-9:
                     if atype == "Deploy":
                         nm = a["name"]
-                        base_cost = float(ops_db[nm]["stats"]["cost"])
-                        if ops_db[nm]["profession"] == "SNIPER":
-                            ely = next(
-                                (o for o in ops if o.name == "极境" and o.alive), None
-                            )
-                            if ely is not None:
-                                base_cost += ely._talent_bb("value", -1.0, 0)
+                        cur_alive = [o for o in ops if o.alive]
+                        base_cost = _effective_deploy_cost(
+                            ops_db[nm], cur_alive, talent_cache
+                        )
                         dp -= base_cost
                         deploy_counter += 1
                         sk_i, sk_u = oper_cfg[nm]
@@ -2003,14 +2004,22 @@ def run_sim(
                             skill_lv,
                             deploy_counter,
                             t,
+                            deploy_cost=base_cost,
                         )
                         ops.append(op)
-                        # Myrrh deploy talent: global heal (from talent blackboard heal_scale, only if awake)
-                        if nm == "末药" and not op.dream_sleeping:
-                            gh = op.base_atk * op._talent_bb("heal_scale", 1.1, 0)
-                            for ally in ops:
-                                if ally.alive:
-                                    _heal_ally(op, ally, gh)
+                        # 通用部署全体友方治疗天赋（如末药、Lancet-2，仅清醒时触发）
+                        if not op.dream_sleeping:
+                            gh_scale = op.talent_profile["deploy_global_heal_scale"]
+                            gh_flat = op.talent_profile["deploy_global_heal_flat"]
+                            gh = (
+                                op.base_atk * gh_scale
+                                if gh_scale > 0
+                                else (gh_flat if gh_flat > 0 else 0.0)
+                            )
+                            if gh > 0:
+                                for ally in ops:
+                                    if ally.alive:
+                                        _heal_ally(op, ally, gh)
                         action_log.append(
                             (
                                 round(t, 1),
@@ -2108,49 +2117,14 @@ def run_sim(
                     aop.hp = aop.max_hp
                     aop.sp = aop.sp_cost
 
-        # Kal'tsit-alter T2: 1-hit shield + HoT (dynamically checks Rhodes Island faction & talent blackboard)
-        for kal in alive_ops:
-            if (
-                kal.name == "凯尔希·思衡托"
-                and not kal.dream_sleeping
-                and (kal.elite >= 2 or kal._has_talent_key("hp_recovery_per_sec"))
-            ):
-                kr = kal.current_range()
-                hot_dur = kal._talent_bb("buff_duration", 30.0)
-                base_hot = kal._talent_bb("hp_recovery_per_sec", 50.0)
-                rhodes_mul = kal._talent_bb("rhodes_bonus", 2.0)
-                for ally in alive_ops:
-                    if (
-                        ally is not kal
-                        and ally.pos in kr
-                        and not ally.kalts2_hot_applied
-                    ):
-                        ally.kalts2_hot_applied = True
-                        ally.shields += 1
-                        ally.kalts2_hot_t = hot_dur
-                        ally.kalts2_hot_rate = (
-                            base_hot * rhodes_mul
-                            if _is_rhodes_island(ally.data)
-                            else base_hot
-                        )
-
-        plosis = next(
-            (
-                o
-                for o in alive_ops
-                if o.name == "白面鸮" and o.alive and not o.dream_sleeping
-            ),
-            None,
-        )
-        sp_aura = (
-            plosis._talent_bb("sp_recovery_per_sec", 0.3, 0)
-            if plosis is not None
-            else 0.0
-        )
         active_enemies = [
             e for e in spawns if e["alive"] and not e["dead"] and not e["leaked"]
         ]
         visible_enemies = [e for e in active_enemies if not e["hidden"]]
+        sim_rt.alive_ops = alive_ops
+        sim_rt.visible_enemies = visible_enemies
+        sim_rt.t = t
+        sim_rt.dt = dt
 
         # Update operators & SP
         for o in alive_ops:
@@ -2174,73 +2148,45 @@ def run_sim(
             if o.dream_sleeping:
                 continue
 
-            # Ash deploy / S2 flashbang (AoE stun from talent blackboard)
-            if o.name == "灰烬" and (not o.flash_used or o.flash_pending):
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if (int(round(e["x"])), int(round(e["y"]))) in o.current_range()
-                ]
-                if in_r:
-                    o.flash_used = True
-                    o.flash_pending = False
-                    stun_dur = o._talent_bb("stun", 4.0 if o.elite >= 2 else 3.0, 0)
-                    tgt = min(in_r, key=lambda x: x["rem_dist"])
-                    for e2 in visible_enemies:
-                        if math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"]) <= 1.1:
-                            e2["stun_t"] = max(e2["stun_t"], stun_dur)
+            if o.hook is not None:
+                o.hook.on_tick(o, sim_rt, dt)
 
-            # Pram-alter snow generation (from talent blackboard interval / max_cast_cnt)
-            if o.name == "圣聆初雪":
-                s_itv = max(0.5, o._talent_bb("interval", 5.5, 0))
-                s_max = int(round(o._talent_bb("max_cast_cnt", 5.0, 0)))
-                snow_timer += dt
-                if snow_timer >= s_itv - 1e-9:
-                    snow_timer -= s_itv
-                    for tile_pt in o.base_range:
-                        if tile_pt in ctx.walkable:
-                            snow_layers[tile_pt] = min(
-                                s_max, snow_layers.get(tile_pt, 0) + 1
+            sp = o.skill_profile
+            if o.sk_active:
+                # 执旗手持续回费与附带治疗（桃金娘、极境、琴柳等通用）
+                if sp["bearer_dp_total"] > 0 and o.dur > 0:
+                    dp = min(eff_max_cost, dp + (sp["bearer_dp_total"] / o.dur) * dt)
+                if sp["bearer_heal_scale"] > 0:
+                    o.bearer_heal_t += dt
+                    h_itv = max(0.2, float(o.bb.get("interval", 1.0)))
+                    if o.bearer_heal_t >= h_itv - 1e-9:
+                        o.bearer_heal_t -= h_itv
+                        inj = [
+                            a
+                            for a in alive_ops
+                            if a.pos in o.current_range() and a.hp < a.max_hp - 1e-6
+                        ]
+                        if inj:
+                            inj.sort(key=lambda a: a.hp / a.max_hp)
+                            _heal_ally(
+                                o,
+                                inj[0],
+                                o.eff_atk(alive_ops) * sp["bearer_heal_scale"],
                             )
 
-            if o.sk_active:
-                if o.chant > 0:
-                    o.chant = max(0.0, o.chant - dt)
-                    if (
-                        o.name == "予愿安洁莉娜"
-                        and o.skill_idx == 2
-                        and o.chant <= 1e-9
-                        and not o.lev_applied
-                    ):
-                        o.lev_applied = True
-                        lev_d = o.bb.get(
-                            "buff_duration_levitate", 12.0 if o.skill_lv >= 7 else 10.0
-                        )
-                        for e2 in visible_enemies:
-                            if (
-                                e2["motion"] == "WALK"
-                                and (int(round(e2["x"])), int(round(e2["y"])))
-                                in o.skill_range
-                            ):
-                                eff_d = lev_d * 0.5 if e2["mass"] >= 4 else lev_d
-                                e2["levitate_t"] = max(e2["levitate_t"], eff_d)
-                                if e2["blocked_by"]:
-                                    if e2 in e2["blocked_by"].blocked:
-                                        e2["blocked_by"].blocked.remove(e2)
-                                    e2["blocked_by"] = None
-                if (o.name in ("桃金娘", "极境") and o.skill_idx == 1) or (
-                    o.name not in SPECIALIZED_OPS
-                    and o.sub_prof == "bearer"
-                    and o.dur > 0
-                ):
-                    dp = min(99.0, dp + (o.bb.get("value", 14.0) / o.dur) * dt)
-                if o.dur > 0:
+                # 技能期自身持续回血（如角峰 S1、蛇屠箱 S2、宴 S1）
+                if sp["hp_regen_flat"] > 0:
+                    o.hp = min(o.max_hp, o.hp + sp["hp_regen_flat"] * dt)
+                if sp["hp_regen_ratio"] > 0:
+                    o.hp = min(o.max_hp, o.hp + o.max_hp * sp["hp_regen_ratio"] * dt)
+
+                if o.dur > 0 or sp["passive_mode"] in ("deploy_timed", "deploy_decay"):
                     o.sk_rem -= dt
                     if o.sk_rem <= 1e-9:
-                        o.sk_active = False
-                        o.sk_rem = 0.0
+                        o.deactivate_skill()
             else:
-                if o.sp_type == "INCREASE_WITH_TIME":
+                sp_aura = _sp_aura_for(o, alive_ops)
+                if o.sp_type == "INCREASE_WITH_TIME" and o.skill_type != "PASSIVE":
                     if o.max_charges > 1:
                         if o.charges < o.max_charges:
                             o.sp += (1.0 + sp_aura) * dt
@@ -2250,35 +2196,63 @@ def run_sim(
                     else:
                         o.sp = min(o.sp_cost, o.sp + (1.0 + sp_aura) * dt)
                         if o.sp >= o.sp_cost - 1e-9:
-                            if o.name in ("讯使", "芬") and o.skill_idx == 1:
-                                dp = min(99.0, dp + o.bb.get("cost", 9.0))
-                                o.sp = 0.0
-                                o.sk_activations += 1
-                            elif (
-                                o.name not in SPECIALIZED_OPS
-                                and o.profession == "PIONEER"
-                                and o.dur == 0
-                                and o.bb.get("cost", 0) > 0
-                                and (o.skill_type == "AUTO" or o.skill_usage == 1)
-                            ):
-                                dp = min(99.0, dp + float(o.bb.get("cost", 0.0)))
-                                o.sp = 0.0
-                                o.sk_activations += 1
-                            elif (
-                                o.name not in SPECIALIZED_OPS
-                                and o.dur == 0
-                                and o.bb.get("hp_ratio", 0) > 0
-                                and (o.skill_type == "AUTO" or o.skill_usage == 1)
-                            ):
-                                o.hp = min(
-                                    o.max_hp, o.hp + o.max_hp * float(o.bb["hp_ratio"])
+                            can_trigger = o.skill_type == "AUTO" or (
+                                o.skill_type == "MANUAL"
+                                and o.skill_usage == 1
+                                and (
+                                    (not strict_daemon_manual)
+                                    or (act_idx >= len(actions))
+                                    or o.profession == "PIONEER"
                                 )
-                                o.sp = 0.0
-                                o.sk_activations += 1
+                            )
+                            if sp["instant_dp"] > 0 and can_trigger:
+                                if o.skill_type == "MANUAL":
+                                    o.blind_delay += dt
+                                    ready_now = o.blind_delay >= click_delay - 1e-9
+                                else:
+                                    ready_now = True
+                                if ready_now:
+                                    o.blind_delay = 0.0
+                                    dp = min(eff_max_cost, dp + sp["instant_dp"])
+                                    o.sp = 0.0
+                                    o.sk_activations += 1
+                                    if sp["instant_aoe_dmg"]:
+                                        aoe_rng = o.skill_range or o.base_range
+                                        aoe_atk = o.eff_atk(alive_ops) * sp["atk_scale"]
+                                        aoe_hits = (
+                                            2 if "两次" in sp["desc"] else sp["hits"]
+                                        )
+                                        for e2 in visible_enemies:
+                                            if (
+                                                int(round(e2["x"])),
+                                                int(round(e2["y"])),
+                                            ) in aoe_rng:
+                                                for _ in range(aoe_hits):
+                                                    d_aoe = arts_dmg(
+                                                        aoe_atk, eff_enemy_res(e2)
+                                                    )
+                                                    e2["hp"] -= d_aoe
+                                                    o.dmg_dealt += d_aoe
+                                                if sp["instant_aoe_stun"] > 0:
+                                                    e2["stun_t"] = max(
+                                                        e2["stun_t"],
+                                                        sp["instant_aoe_stun"],
+                                                    )
+                            elif sp["instant_self_heal_ratio"] > 0 and can_trigger:
+                                if o.skill_type == "MANUAL":
+                                    o.blind_delay += dt
+                                    ready_now = o.blind_delay >= click_delay - 1e-9
+                                else:
+                                    ready_now = True
+                                if ready_now:
+                                    o.blind_delay = 0.0
+                                    o.activate_skill()
                             elif (
                                 o.skill_type == "AUTO"
-                                and o.name not in ("塞雷娅", "艾雅法拉", "末药", "闪灵")
-                                and not (o.name not in SPECIALIZED_OPS and o.dur == 0)
+                                and sp["guardian_auto_heal"] is None
+                                and not sp["charge_next_heal"]
+                                and not sp["charge_next_attack"]
+                                and o.dur != 0.0
                             ):
                                 o.activate_skill()
                             elif o.skill_type == "MANUAL" and o.skill_usage == 1:
@@ -2295,21 +2269,39 @@ def run_sim(
                         else:
                             o.blind_delay = 0.0
 
-            # Saria S2 auto AoE heal
-            if o.name == "塞雷娅" and o.skill_idx == 2 and o.sp >= o.sp_cost - 1e-9:
-                injured = [
-                    a
-                    for a in alive_ops
-                    if a.pos in o.skill_range and a.hp < a.max_hp - 1e-6
-                ]
-                if injured:
-                    amt = o.eff_atk(alive_ops) * o.bb.get("heal_scale", 1.1)
-                    for a in injured:
-                        _heal_ally(o, a, amt)
-                        if o.elite >= 2 and not a.sk_active and not a.dream_sleeping:
-                            a.sp = min(a.sp_cost, a.sp + o._talent_bb("sp", 1.0, 1))
-                    o.sp = 0.0
-                    o.sk_activations += 1
+            # 通用守护者自动触发治疗技能（如塞雷娅 S1/S2、临光 S1、古米 S1、吽 S1）
+            g_mode = sp["guardian_auto_heal"]
+            if g_mode is not None:
+                ready_heal = (
+                    o.charges > 0 if o.max_charges > 1 else o.sp >= o.sp_cost - 1e-9
+                )
+                if ready_heal:
+                    h_rng = o.skill_range or o.base_range
+                    if g_mode == "single_half":
+                        injured = [
+                            a
+                            for a in alive_ops
+                            if a.pos in h_rng and a.hp < a.max_hp * 0.5 - 1e-6
+                        ]
+                    else:
+                        injured = [
+                            a
+                            for a in alive_ops
+                            if a.pos in h_rng and a.hp < a.max_hp - 1e-6
+                        ]
+                    if injured:
+                        amt = o.eff_atk(alive_ops) * sp["heal_scale"]
+                        if g_mode == "aoe":
+                            for a in injured:
+                                _heal_ally(o, a, amt)
+                        else:
+                            injured.sort(key=lambda a: a.hp / a.max_hp)
+                            _heal_ally(o, injured[0], amt)
+                        if o.max_charges > 1:
+                            o.charges -= 1
+                        else:
+                            o.sp = 0.0
+                        o.sk_activations += 1
 
         # Update enemies
         for e in active_enemies:
@@ -2331,89 +2323,9 @@ def run_sim(
                 if e["regen"] > 0:
                     e["hp"] = min(e["max_hp"], e["hp"] + e["regen"] * dt)
 
-                cur_tile = (int(round(e["x"])), int(round(e["y"])))
-                if (
-                    e["motion"] == "WALK"
-                    and e["levitate_t"] <= 0
-                    and e["invincible_t"] <= 0
-                ):
-                    layers = snow_layers.get(cur_tile, 0)
-                    if cur_tile != e["last_snow_tile"]:
-                        if (
-                            e["last_snow_tile"] is not None
-                            and snow_layers.get(e["last_snow_tile"], 0) > 0
-                        ):
-                            snow_layers[e["last_snow_tile"]] = 0
-                            sbell_on = next(
-                                (
-                                    o
-                                    for o in alive_ops
-                                    if o.name == "圣聆初雪" and o.sk_active
-                                ),
-                                None,
-                            )
-                            if sbell_on:
-                                if e["cold_t"] > 0:
-                                    e["freeze_t"] = max(e["freeze_t"], 2.0)
-                                e["cold_t"] = max(e["cold_t"], 5.0)
-                        e["last_snow_tile"] = cur_tile
-                        if layers > 0:
-                            sbell = next(
-                                (o for o in alive_ops if o.name == "圣聆初雪"), None
-                            )
-                            if sbell:
-                                eres = e["res"] * (
-                                    1.0
-                                    - (
-                                        e["res_debuff_val"]
-                                        if e["res_debuff_t"] > 0
-                                        else 0.0
-                                    )
-                                )
-                                sd = arts_dmg(
-                                    sbell.eff_atk(alive_ops)
-                                    * sbell._talent_bb("talent_magic_scale", 0.75, 0),
-                                    eres,
-                                )
-                                e["hp"] -= sd
-                                sbell.dmg_dealt += sd
-                    if layers > 0:
-                        sbell = next(
-                            (
-                                o
-                                for o in alive_ops
-                                if o.name == "圣聆初雪" and o.sk_active
-                            ),
-                            None,
-                        )
-                        if sbell:
-                            eres = e["res"] * (
-                                1.0
-                                - (
-                                    e["res_debuff_val"]
-                                    if e["res_debuff_t"] > 0
-                                    else 0.0
-                                )
-                            )
-                            sd = arts_dmg(sbell.eff_atk(alive_ops) * 0.20 * dt, eres)
-                            e["hp"] -= sd
-                            sbell.dmg_dealt += sd
-
-                if e["levelType"] in ("ELITE", "BOSS") and not e["wanted"]:
-                    lem = next((o for o in alive_ops if o.name == "蕾缪安"), None)
-                    want_itv = (
-                        lem._talent_bb("interval", 8.0, 0) if lem is not None else 8.0
-                    )
-                    for o in alive_ops:
-                        if (
-                            o.name in ("蕾缪安", "能天使")
-                            and not o.dream_sleeping
-                            and cur_tile in o.current_range()
-                        ):
-                            e["wanted_t"] += dt
-                            if e["wanted_t"] >= want_itv:
-                                e["wanted"] = True
-                            break
+                for o in alive_ops:
+                    if o.hook is not None and not o.dream_sleeping:
+                        o.hook.on_enemy_tick(o, e, sim_rt, dt)
 
                 if e["hp"] <= 0:
                     e["dead"] = True
@@ -2424,7 +2336,7 @@ def run_sim(
                         e["blocked_by"] = None
                     kills += 1
                     if ctx.kill_to_add_cost > 0:
-                        dp = min(99.0, dp + ctx.kill_to_add_cost)
+                        dp = min(eff_max_cost, dp + ctx.kill_to_add_cost)
                     _on_enemy_killed(e, alive_ops, t)
                     continue
 
@@ -2466,25 +2378,9 @@ def run_sim(
                 and e.get("beam_t", 0.0) <= 0
             ):
                 spd_mul = 1.0
-                if not e["hidden"] and e["motion"] == "WALK":
-                    cur_tile = (int(round(e["x"])), int(round(e["y"])))
-                    layers = snow_layers.get(cur_tile, 0)
-                    if layers > 0:
-                        spd_mul *= max(0.2, 1.0 - 0.12 * layers)
-                elif not e["hidden"] and e["motion"] == "FLY":
-                    cur_tile = (int(round(e["x"])), int(round(e["y"])))
-                    for aop in alive_ops:
-                        if (
-                            aop.name == "予愿安洁莉娜"
-                            and aop.skill_idx == 3
-                            and aop.sk_active
-                            and not aop.dream_sleeping
-                            and cur_tile in aop.current_range()
-                        ):
-                            spd_mul *= max(
-                                0.1, 1.0 + float(aop.bb.get("move_speed", -0.4))
-                            )
-                            break
+                for o in alive_ops:
+                    if o.hook is not None and not o.dream_sleeping:
+                        spd_mul *= o.hook.modify_enemy_speed(o, e, sim_rt)
                 if e["sluggish_t"] > 0:
                     spd_mul *= 0.2
                 eff_spd = max(0.01, e["spd"] * spd_mul)
@@ -2640,7 +2536,9 @@ def run_sim(
                 if ratio and aop.alive and aop.hp > 0:
                     aop.hp = min(aop.max_hp, aop.hp + aop.max_hp * ratio * dt)
 
-        # Operator attacks & heals
+        # Operator attacks & heals (unified data-driven engine + incremental hooks)
+        sim_rt.alive_ops = alive_ops
+        sim_rt.visible_enemies = visible_enemies
         for o in alive_ops:
             if o.profession == "TOKEN":
                 continue
@@ -2651,9 +2549,12 @@ def run_sim(
                 or o.chant > 0
             ):
                 continue
-            if o.name in ("桃金娘", "极境") and o.sk_active:
+            sp = o.skill_profile
+            if o.sub_prof == "bearer" and o.sk_active:
                 continue
-            if o.name == "圣聆初雪" and not o.sk_active:
+            if o.sub_prof == "phalanx" and not o.sk_active:
+                continue
+            if o.sk_active and sp["stop_attack"] and not sp["heal_mode"]:
                 continue
 
             o.atk_cd = max(0.0, o.atk_cd - dt)
@@ -2661,586 +2562,95 @@ def run_sim(
             atk_val = o.eff_atk(alive_ops)
             interval = o.eff_bat() / (o.eff_aspd(alive_ops) / 100.0)
 
-            # Lemuen S2 aiming tick (runs even while atk_cd <= 0)
-            if (
-                o.name == "蕾缪安"
-                and o.skill_idx == 2
-                and o.sk_active
-                and o.atk_cd <= 1e-9
+            if o.hook is not None and o.hook.on_pre_attack_tick(
+                o, sim_rt, dt, rng, atk_val, interval
             ):
-                wanted_list = [e for e in visible_enemies if e["wanted"]]
-                if wanted_list:
-                    if o.aim_target not in wanted_list:
-                        o.aim_target = min(wanted_list, key=lambda x: x["rem_dist"])
-                        o.aim_t = 0.0
-                    o.aim_t += dt
-                    max_aim = o.bb.get("attack@aim_duration", 3.0)
-                    s0 = o.bb.get("attack@main_atk_scale", 1.8)
-                    s1 = o.bb.get("attack@fin_atk_scale", 3.9)
-                    cur_scale = s0 + (s1 - s0) * min(1.0, o.aim_t / max_aim)
-                    pred_atk = atk_val * cur_scale
-                    if o.aim_t >= max_aim - 1e-9 or pred_atk >= (
-                        o.aim_target["hp"] + o.aim_target["def"]
-                    ):
-                        d = phys_dmg(pred_atk, o.aim_target["def"]) * o._talent_bb(
-                            "damage_scale", 1.15, 0
-                        )
-                        o.aim_target["hp"] -= d
-                        o.dmg_dealt += d
-                        o.ammo -= 1
-                        o.aim_t = 0.0
-                        o.aim_target = None
-                        o.atk_cd = interval
-                        if o.ammo <= 0:
-                            o.sk_active = False
-                    continue
+                continue
 
             if o.atk_cd > 1e-9:
                 continue
 
-            if o.profession == "MEDIC":
-                if o.name == "凯尔希·思衡托" and o.skill_idx == 2 and o.sk_active:
-                    in_r = [
-                        e
-                        for e in visible_enemies
-                        if (int(round(e["x"])), int(round(e["y"]))) in rng
-                    ]
-                    if in_r:
-                        tgt = min(in_r, key=lambda x: x["rem_dist"])
-                        tdmg = atk_val * o.bb.get("attack@atk_scale", 3.5)
-                        theal = atk_val * o.bb.get("attack@heal_scale", 1.7)
-                        for e2 in visible_enemies:
-                            if (e2 is tgt) or (
-                                not strict_kalts2_no_splash
-                                and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
-                                <= 1.25
-                            ):
-                                e2["hp"] -= tdmg
-                                e2["sluggish_t"] = max(e2["sluggish_t"], 5.0)
-                                o.dmg_dealt += tdmg
-                        if not strict_kalts2_no_splash:
-                            for a2 in alive_ops:
-                                if math.hypot(a2.x - tgt["x"], a2.y - tgt["y"]) <= 1.55:
-                                    _heal_ally(o, a2, theal)
-                        o.ammo -= 1
-                        o.atk_cd = interval
-                        if o.ammo <= 0:
-                            o.sk_active = False
-                    continue
-
-                inj = [a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6]
-                if inj:
-                    inj.sort(key=lambda x: x.hp / x.max_hp)
-                    if o.name == "白面鸮":
-                        for a in inj[:3]:
-                            _heal_ally(o, a, atk_val)
-                    elif o.name == "末药" and o.skill_idx == 1 and o.charges > 0:
-                        o.charges -= 1
-                        sc = o.bb.get("heal_scale", 1.12)
-                        for a in inj[:2]:
-                            _heal_ally(o, a, atk_val * sc)
-                    elif o.name == "闪灵" and o.skill_idx == 2 and o.charges > 0:
-                        o.charges -= 1
-                        a = inj[0]
-                        _heal_ally(o, a, atk_val)
-                        a.barrier_hp = atk_val * o.bb.get("atk_scale", 0.35)
-                        a.barrier_def_mul = o.bb.get("def", 0.35)
-                        a.barrier_t = o.bb.get("duration", 3.0)
-                    else:
-                        a = inj[0]
-                        _heal_ally(o, a, atk_val)
-                    o.atk_cd = interval
+            if o.hook is not None and o.hook.custom_attack(
+                o, sim_rt, rng, atk_val, interval
+            ):
                 continue
 
-            if o.name == "圣聆初雪":
+            # 1. 咒愈师（incantationmedic）：法伤攻击敌人并将 50% 伤害转化为对范围内血量最低友方的治疗
+            if o.sub_prof == "incantationmedic":
                 in_r = [
                     e
                     for e in visible_enemies
                     if (int(round(e["x"])), int(round(e["y"]))) in rng
-                ]
-                if in_r:
-                    scale = o.bb.get("attack@atk_scale_s2", 3.5)
-                    for e in in_r:
-                        eres = e["res"] * (
-                            1.0
-                            - (e["res_debuff_val"] if e["res_debuff_t"] > 0 else 0.0)
-                        )
-                        d = arts_dmg(atk_val * scale, eres)
-                        e["hp"] -= d
-                        o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "予愿安洁莉娜":
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if (int(round(e["x"])), int(round(e["y"]))) in rng
-                ]
-                agl_hi = o._talent_bb("atk_scale_hi", 0.35, 0)
-                agl_lo = o._talent_bb("atk_scale_lo", 0.25, 0)
-                agl_mass = int(round(o._talent_bb("mass_level", 3.0, 0)))
-                if o.skill_idx == 2 and o.sk_active:
-                    if in_r:
-                        in_r.sort(key=lambda x: x["rem_dist"])
-                        max_t_cnt = int(o.bb.get("attack@max_target", 5))
-                        for e in in_r[:max_t_cnt]:
-                            eres = e["res"] * (
-                                1.0
-                                - (
-                                    e["res_debuff_val"]
-                                    if e["res_debuff_t"] > 0
-                                    else 0.0
-                                )
-                            )
-                            ex = agl_hi if e["mass"] <= agl_mass else agl_lo
-                            d = arts_dmg(atk_val, eres) + arts_dmg(atk_val * ex, eres)
-                            e["hp"] -= d
-                            o.dmg_dealt += d
-                        o.atk_cd = interval
-                elif o.skill_idx == 3 and o.sk_active:
-                    if in_r:
-                        in_r.sort(key=lambda x: x["rem_dist"])
-                        max_base = int(o.bb.get("attack@max_walk_target", 3))
-                        max_tot = int(o.bb.get("attack@max_target", 4))
-                        chosen = list(in_r[:max_base])
-                        if len(chosen) < max_tot:
-                            extra_fly = [
-                                e for e in in_r[max_base:] if e["motion"] == "FLY"
-                            ]
-                            if extra_fly:
-                                chosen.append(extra_fly[0])
-                        scale = float(
-                            o.bb.get(
-                                "attack@atk_scale", 3.05 if o.skill_lv >= 7 else 2.75
-                            )
-                        )
-                        for e in chosen:
-                            eres = e["res"] * (
-                                1.0
-                                - (
-                                    e["res_debuff_val"]
-                                    if e["res_debuff_t"] > 0
-                                    else 0.0
-                                )
-                            )
-                            ex = agl_hi if e["mass"] <= agl_mass else agl_lo
-                            d = phys_dmg(atk_val * scale, e["def"]) + arts_dmg(
-                                atk_val * ex, eres
-                            )
-                            e["hp"] -= d
-                            o.dmg_dealt += d
-                        o.atk_cd = interval
-                        o.ammo -= 1
-                        if o.ammo <= 0:
-                            o.sk_active = False
-                else:
-                    cands = [
-                        e
-                        for e in in_r
-                        if e["motion"] == "WALK" and e["levitate_t"] <= 0
-                    ]
-                    tgt = (
-                        o.blocked[0]
-                        if o.blocked
-                        else (
-                            min(cands, key=lambda x: x["rem_dist"]) if cands else None
-                        )
-                    )
-                    if tgt:
-                        eres = tgt["res"] * (
-                            1.0
-                            - (
-                                tgt["res_debuff_val"]
-                                if tgt["res_debuff_t"] > 0
-                                else 0.0
-                            )
-                        )
-                        ex = agl_hi if tgt["mass"] <= agl_mass else agl_lo
-                        d = phys_dmg(atk_val, tgt["def"]) + arts_dmg(atk_val * ex, eres)
-                        tgt["hp"] -= d
-                        o.dmg_dealt += d
-                        o.atk_cd = interval
-                continue
-
-            if o.name == "蕾缪安":
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if (int(round(e["x"])), int(round(e["y"]))) in rng or e["wanted"]
-                ]
-                if in_r:
-                    tgt = min(in_r, key=lambda x: (x["def"], x["rem_dist"]))
-                    want_mul = o._talent_bb("damage_scale", 1.15, 0)
-                    d = phys_dmg(atk_val, tgt["def"]) * (
-                        want_mul if tgt["wanted"] else 1.0
-                    )
-                    tgt["hp"] -= d
-                    o.dmg_dealt += d
-                    o.atk_cd = interval
-                    if o.skill_idx == 2 and o.sk_active:
-                        o.ammo -= 1
-                        if o.ammo <= 0:
-                            o.sk_active = False
-                continue
-
-            if o.name == "艾雅法拉":
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if (int(round(e["x"])), int(round(e["y"]))) in rng
-                ]
-                if in_r:
-                    if o.skill_idx == 3 and o.sk_active:
-                        in_r.sort(key=lambda x: x["rem_dist"])
-                        for e2 in in_r[: int(o.bb.get("attack@max_target", 5))]:
-                            eres = e2["res"] * (
-                                1.0
-                                - (
-                                    e2["res_debuff_val"]
-                                    if e2["res_debuff_t"] > 0
-                                    else 0.0
-                                )
-                            )
-                            d = arts_dmg(atk_val, eres)
-                            e2["hp"] -= d
-                            o.dmg_dealt += d
-                    else:
-                        tgt = min(in_r, key=lambda x: x["rem_dist"])
-                        if o.skill_idx == 2 and o.charges > 0:
-                            o.charges -= 1
-                            s_main = o.bb.get("fk", 3.1)
-                            s_spl = o.bb.get("atk_scale_2", 1.55)
-                            r_deb = abs(o.bb.get("magic_resistance", -0.2))
-                            for e2 in visible_enemies:
-                                if e2 is tgt:
-                                    e2["res_debuff_val"] = max(
-                                        e2["res_debuff_val"], r_deb
-                                    )
-                                    e2["res_debuff_t"] = 6.0
-                                    d = arts_dmg(
-                                        atk_val * s_main,
-                                        e2["res"] * (1.0 - e2["res_debuff_val"]),
-                                    )
-                                    e2["hp"] -= d
-                                    o.dmg_dealt += d
-                                elif (
-                                    math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
-                                    <= 1.25
-                                ):
-                                    e2["res_debuff_val"] = max(
-                                        e2["res_debuff_val"], r_deb
-                                    )
-                                    e2["res_debuff_t"] = 6.0
-                                    d = arts_dmg(
-                                        atk_val * s_spl,
-                                        e2["res"] * (1.0 - e2["res_debuff_val"]),
-                                    )
-                                    e2["hp"] -= d
-                                    o.dmg_dealt += d
-                        else:
-                            eres = tgt["res"] * (
-                                1.0
-                                - (
-                                    tgt["res_debuff_val"]
-                                    if tgt["res_debuff_t"] > 0
-                                    else 0.0
-                                )
-                            )
-                            d = arts_dmg(atk_val, eres)
-                            tgt["hp"] -= d
-                            o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "灰烬":
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if (int(round(e["x"])), int(round(e["y"]))) in rng
-                ]
-                if in_r:
-                    tgt = min(
-                        in_r,
-                        key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]),
-                    )
-                    if o.skill_idx == 2 and o.sk_active:
-                        sc = (
-                            float(
-                                o.bb.get(
-                                    "ash_s_2[atk_scale].atk_scale",
-                                    2.1 if o.skill_lv >= 7 else 1.8,
-                                )
-                            )
-                            if tgt["stun_t"] > 0
-                            else 1.0
-                        )
-                        d = phys_dmg(atk_val * sc, tgt["def"])
-                        tgt["hp"] -= d
-                        o.dmg_dealt += d
-                        o.ammo -= 1
-                        if o.ammo <= 0:
-                            o.sk_active = False
-                    else:
-                        hits = 2 if (o.skill_idx == 1 and o.sk_active) else 1
-                        for _ in range(hits):
-                            d = phys_dmg(atk_val, tgt["def"])
-                            tgt["hp"] -= d
-                            o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "能天使":
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if (int(round(e["x"])), int(round(e["y"]))) in rng
-                ]
-                if in_r:
-                    tgt = min(
-                        in_r,
-                        key=lambda x: (0 if x["motion"] == "FLY" else 1, x["rem_dist"]),
-                    )
-                    if o.skill_idx == 2 and o.sk_active:
-                        sc = o.bb.get("attack@atk_scale", 1.1)
-                        d = 4 * phys_dmg(atk_val * sc, tgt["def"])
-                    else:
-                        d = phys_dmg(atk_val, tgt["def"])
-                    tgt["hp"] -= d
-                    o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "迷迭香":
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if e["motion"] == "WALK"
-                    and e["levitate_t"] <= 0
-                    and (int(round(e["x"])), int(round(e["y"]))) in rng
-                ]
-                if in_r:
-                    tgt = min(in_r, key=lambda x: x["rem_dist"])
-                    rad = 1.5 if (o.skill_idx == 2 and o.sk_active) else 1.0
-                    aftershocks = 3 if (o.skill_idx == 2 and o.sk_active) else 1
-                    for e2 in visible_enemies:
-                        if (
-                            e2["motion"] == "WALK"
-                            and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
-                            <= rad
-                        ):
-                            eff_d = max(
-                                0.0,
-                                e2["def"]
-                                - o._talent_bb("def_penetrate_fixed", 90.0, 0),
-                            )
-                            d = phys_dmg(atk_val, eff_d) + aftershocks * phys_dmg(
-                                atk_val * 0.5, eff_d
-                            )
-                            e2["hp"] -= d
-                            o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "斩业星熊":
-                tgt = o.blocked[0] if o.blocked else None
-                if tgt is None:
-                    cands = [
-                        e
-                        for e in visible_enemies
-                        if e["motion"] == "WALK"
-                        and e["levitate_t"] <= 0
-                        and (int(round(e["x"])), int(round(e["y"]))) in rng
-                    ]
-                    tgt = min(cands, key=lambda x: x["rem_dist"]) if cands else None
-                if tgt:
-                    if o.skill_idx == 2 and o.sp_type == "INCREASE_WHEN_ATTACK":
-                        o.sp = min(o.sp_cost, o.sp + 1.0)
-                        if o.sp >= o.sp_cost - 1e-9:
-                            o.sp = 0.0
-                            o.sk_activations += 1
-                            s_atk = o.bb.get(
-                                "attack@atk_scale", 0.7 if o.skill_lv >= 7 else 0.55
-                            )
-                            s_sh = o.bb.get(
-                                "shield_atk_scale", 1.1 if o.skill_lv >= 7 else 0.95
-                            )
-                            h_rat = o.bb.get("heal_ratio", 0.15)
-                            hit_tgts = list(o.blocked) if o.blocked else [tgt]
-                            for bt in hit_tgts:
-                                d3 = 3 * phys_dmg(atk_val * s_atk, bt["def"])
-                                bt["hp"] -= d3
-                                o.dmg_dealt += d3
-                            shield_dmg_total = 0.0
-                            for e2 in visible_enemies:
-                                if math.hypot(e2["x"] - o.x, e2["y"] - o.y) <= 1.55:
-                                    eres2 = e2["res"] * (
-                                        1.0
-                                        - (
-                                            e2["res_debuff_val"]
-                                            if e2["res_debuff_t"] > 0
-                                            else 0.0
-                                        )
-                                    )
-                                    ds = 2 * arts_dmg(atk_val * s_sh, eres2)
-                                    e2["hp"] -= ds
-                                    e2["sluggish_t"] = max(e2["sluggish_t"], 1.0)
-                                    o.dmg_dealt += ds
-                                    shield_dmg_total += ds
-                            if shield_dmg_total > 0:
-                                o.hp = min(o.max_hp, o.hp + shield_dmg_total * h_rat)
-                                o.heal_done += shield_dmg_total * h_rat
-                        else:
-                            d = phys_dmg(atk_val, tgt["def"])
-                            tgt["hp"] -= d
-                            o.dmg_dealt += d
-                    elif o.sk_active:
-                        eres = tgt["res"] * (
-                            1.0
-                            - (
-                                tgt["res_debuff_val"]
-                                if tgt["res_debuff_t"] > 0
-                                else 0.0
-                            )
-                        )
-                        d = arts_dmg(atk_val, eres)
-                        tgt["hp"] -= d
-                        o.dmg_dealt += d
-                    else:
-                        d = phys_dmg(atk_val, tgt["def"])
-                        tgt["hp"] -= d
-                        o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "丰川祥子":
-                if o.blocked:
-                    tgt, is_r = o.blocked[0], False
-                else:
-                    in_r = [
-                        e
-                        for e in visible_enemies
-                        if (int(round(e["x"])), int(round(e["y"]))) in rng
-                    ]
-                    tgt, is_r = (
-                        (min(in_r, key=lambda x: x["rem_dist"]), True)
-                        if in_r
-                        else (None, False)
-                    )
-                if tgt:
-                    max_notes = int(round(o._talent_bb("max_cnt", 10.0, 0)))
-                    o.sakiko_notes = min(max_notes, o.sakiko_notes + 1)
-                    def_pen = (
-                        o._talent_bb("def_penetrate_ratio", 0.03, 0) * o.sakiko_notes
-                    )
-                    hits = 2 if o.sakiko_fever_t > 0 else 1
-                    for _ in range(hits):
-                        d = phys_dmg(
-                            atk_val * (0.8 if is_r else 1.0),
-                            tgt["def"] * (1.0 - def_pen),
-                        )
-                        tgt["hp"] -= d
-                        o.dmg_dealt += d
-                    if o.sakiko_fever_t <= 0:
-                        o.sakiko_fever += 3.0 * hits
-                        if o.sakiko_fever >= 100.0:
-                            o.sakiko_fever = 0.0
-                            o.sakiko_fever_t = 15.0
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "煌":
-                if o.blocked:
-                    tgts = list(o.blocked)
-                else:
-                    in_r = [
-                        e
-                        for e in visible_enemies
-                        if e["motion"] == "WALK"
-                        and e["levitate_t"] <= 0
-                        and (int(round(e["x"])), int(round(e["y"]))) in rng
-                    ]
-                    in_r.sort(key=lambda x: x["rem_dist"])
-                    tgts = in_r[: o.current_block()]
-                if tgts:
-                    for tgt in tgts:
-                        d = phys_dmg(atk_val, tgt["def"])
-                        tgt["hp"] -= d
-                        o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "塞雷娅":
-                if o.blocked:
-                    tgt = o.blocked[0]
-                    d = phys_dmg(atk_val, tgt["def"])
-                    tgt["hp"] -= d
-                    o.dmg_dealt += d
-                    o.atk_cd = interval
-                continue
-
-            if o.name == "史尔特尔":
-                in_r = [
-                    e
-                    for e in visible_enemies
-                    if e["motion"] == "WALK"
-                    and e["levitate_t"] <= 0
-                    and (int(round(e["x"])), int(round(e["y"]))) in rng
                 ]
                 if in_r:
                     in_r.sort(key=lambda x: x["rem_dist"])
-                    tgts = in_r[:2] if (o.skill_idx == 2 and o.sk_active) else in_r[:1]
-                    bonus = (
-                        1.5
-                        if (o.skill_idx == 2 and o.sk_active and len(tgts) == 1)
-                        else 1.0
-                    )
-                    for tgt in tgts:
-                        res_pen = o._talent_bb("magic_resist_penetrate_fixed", 12.0, 0)
-                        eres = max(0.0, tgt["res"] - res_pen) * (
-                            1.0
-                            - (
-                                tgt["res_debuff_val"]
-                                if tgt["res_debuff_t"] > 0
-                                else 0.0
-                            )
+                    max_t = max(1, sp["max_targets"]) if o.sk_active else 1
+                    sc = sp["atk_scale"] if o.sk_active else 1.0
+                    total_d = 0.0
+                    for tgt in in_r[:max_t]:
+                        d = arts_dmg(
+                            atk_val * sc,
+                            eff_enemy_res(tgt, o.talent_profile["res_pen_fixed"]),
                         )
-                        d = arts_dmg(atk_val * bonus, eres)
                         tgt["hp"] -= d
                         o.dmg_dealt += d
+                        total_d += d
+                    if total_d > 0:
+                        inj = [
+                            a
+                            for a in alive_ops
+                            if a.pos in rng and a.hp < a.max_hp - 1e-6
+                        ]
+                        if inj:
+                            inj.sort(key=lambda a: a.hp / a.max_hp)
+                            _heal_ally(o, inj[0], total_d * 0.5)
                     o.atk_cd = interval
                 continue
 
-            # Generic branch-aware fallback (supports any non-specialized operator via subProfessionId + blackboard)
-            if o.sub_prof == "bearer" and o.sk_active:
-                continue
-            if o.sub_prof == "phalanx" and not o.sk_active:
-                continue
-
-            if o.profession == "MEDIC":
+            # 2. 医疗职业与治疗模式守护者（如斑点 S1、临光 S2、吽 S2、古米 S2）
+            if o.profession == "MEDIC" or (o.sk_active and sp["heal_mode"]):
                 injured = [
                     a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6
                 ]
                 if injured:
                     injured.sort(key=lambda a: a.hp / a.max_hp)
                     base_cnt = 3 if o.sub_prof in ("ringhealer", "chainhealer") else 1
-                    extra_cnt = (
-                        int(o.bb.get("attack@max_target", o.bb.get("max_target", 0)))
-                        if o.sk_active
-                        else 0
-                    )
-                    heal_cnt = max(base_cnt, extra_cnt) if extra_cnt > 0 else base_cnt
-                    h_mul = (
-                        float(o.bb.get("heal_scale", o.bb.get("atk_scale", 1.0)))
-                        if o.sk_active
-                        else 1.0
-                    )
-                    for a in injured[:heal_cnt]:
+                    heal_cnt = base_cnt
+                    h_mul = 1.0
+                    if sp["charge_next_heal"]:
+                        ready_chg = (
+                            o.charges > 0
+                            if o.max_charges > 1
+                            else o.sp >= o.sp_cost - 1e-9
+                        )
+                        if ready_chg:
+                            if o.max_charges > 1:
+                                o.charges -= 1
+                            else:
+                                o.sp = 0.0
+                            o.sk_activations += 1
+                            h_mul = sp["heal_scale"]
+                            heal_cnt = max(
+                                base_cnt + sp["extra_heal_targets"],
+                                sp["max_targets"] if sp["max_targets"] > 0 else 0,
+                            )
+                    elif o.sk_active:
+                        h_mul = sp["heal_scale"]
+                        heal_cnt = max(
+                            base_cnt + sp["extra_heal_targets"],
+                            sp["max_targets"] if sp["max_targets"] > 0 else 0,
+                        )
+                    for a in injured[: max(1, heal_cnt)]:
                         _heal_ally(o, a, atk_val * h_mul)
                     o.atk_cd = interval
                 continue
 
-            can_hit_air = o.position == "RANGED" or o.sub_prof == "lord"
+            # 3. 通用战斗子职业数据驱动攻击引擎
+            can_hit_air = (
+                (o.position == "RANGED" and o.sub_prof != "bombarder")
+                or o.sub_prof == "lord"
+                or (o.sub_prof == "skywalker" and o.sk_active)
+            )
             in_r = [
                 e
                 for e in visible_enemies
@@ -3250,125 +2660,216 @@ def run_sim(
             if not in_r and not o.blocked:
                 continue
 
-            # Determine targets by sub-profession
-            if o.sub_prof == "phalanx" and o.sk_active:
+            active_max_t = sp["max_targets"] if o.sk_active else 0
+            active_extra_t = sp["extra_targets"] if o.sk_active else 0
+            if (
+                not o.sk_active
+                and sp["charge_next_attack"]
+                and (
+                    (o.max_charges > 1 and o.charges > 0)
+                    or (
+                        o.max_charges <= 1
+                        and o.sp >= o.sp_cost - 1e-9
+                        and o.sp_cost > 0
+                    )
+                )
+            ):
+                active_max_t = max(active_max_t, sp["max_targets"])
+                active_extra_t = max(active_extra_t, sp["extra_targets"])
+
+            is_ranged_hit = False
+            if (o.sub_prof == "phalanx" and o.sk_active) or o.sub_prof in (
+                "reaper",
+                "reaperrange",
+                "blastcaster",
+                "stalker",
+            ):
                 tgts = list(in_r)
-                is_ranged_hit = False
             elif o.sub_prof == "centurion":
                 if o.blocked:
                     tgts = list(o.blocked)
                 else:
                     in_r.sort(key=lambda x: x["rem_dist"])
                     tgts = in_r[: max(1, o.current_block())]
-                is_ranged_hit = False
             elif o.sub_prof == "fastshot":
                 fly = [e for e in in_r if e["motion"] == "FLY"]
                 pool = fly if fly else in_r
                 pool.sort(key=lambda x: x["rem_dist"])
-                max_t_cnt = (
-                    int(o.bb.get("attack@max_target", o.bb.get("max_target", 1)))
-                    if o.sk_active
-                    else 1
-                )
-                tgts = pool[: max(1, max_t_cnt)]
-                is_ranged_hit = False
+                t_cnt = max(1 + active_extra_t, active_max_t)
+                tgts = pool[:t_cnt]
+            elif o.sub_prof == "longrange":
+                in_r.sort(key=lambda x: (x["def"], x["rem_dist"]))
+                t_cnt = max(1 + active_extra_t, active_max_t)
+                tgts = in_r[:t_cnt]
+            elif o.sub_prof == "chain":
+                in_r.sort(key=lambda x: x["rem_dist"])
+                t_cnt = max(3, active_max_t)
+                tgts = in_r[:t_cnt]
             else:
-                if o.blocked:
+                if o.blocked and active_max_t <= 1 and active_extra_t == 0:
                     tgts = [o.blocked[0]]
-                    is_ranged_hit = False
+                elif o.blocked and o.sub_prof != "lord":
+                    rem = [e for e in in_r if e not in o.blocked]
+                    rem.sort(key=lambda x: x["rem_dist"])
+                    t_cnt = max(1 + active_extra_t, active_max_t)
+                    tgts = (list(o.blocked) + rem)[:t_cnt]
                 else:
                     in_r.sort(key=lambda x: x["rem_dist"])
-                    max_t_cnt = (
-                        int(o.bb.get("attack@max_target", o.bb.get("max_target", 1)))
-                        if o.sk_active
-                        else 1
+                    t_cnt = max(1 + active_extra_t, active_max_t)
+                    tgts = in_r[:t_cnt]
+                    is_ranged_hit = (
+                        o.sub_prof == "lord"
+                        and not o.blocked
+                        and not (o.sk_active and "视为近距离攻击" in sp["desc"])
                     )
-                    tgts = in_r[: max(1, max_t_cnt)]
-                    is_ranged_hit = o.sub_prof == "lord"
 
             if tgts:
-                # Attack-recovery SP & auto power-strike
                 strike_scale = 1.0
                 strike_hits = 1
-                is_instant_strike = o.dur == 0 or (o.dur < 0 and o.sp_cost <= 10)
+                strike_atk_bonus = 0.0
                 if (
                     not o.sk_active
                     and o.sp_type == "INCREASE_WHEN_ATTACK"
                     and o.sp_cost > 0
+                    and o.skill_type != "PASSIVE"
                 ):
-                    o.sp = min(o.sp_cost, o.sp + 1.0)
-                    if o.sp >= o.sp_cost - 1e-9:
-                        if o.skill_type == "AUTO" and is_instant_strike:
-                            o.sp = 0.0
-                            o.sk_activations += 1
-                            strike_scale = float(o.bb.get("atk_scale", 1.0))
-                            strike_hits = max(1, int(o.bb.get("times", 1)))
-                        elif o.skill_type == "AUTO":
-                            o.activate_skill()
-                elif (
+                    if o.max_charges > 1:
+                        if o.charges < o.max_charges:
+                            o.sp += 1.0
+                            if o.sp >= o.sp_cost - 1e-9:
+                                o.charges += 1
+                                o.sp = 0.0
+                    else:
+                        o.sp = min(o.sp_cost, o.sp + 1.0)
+                        if o.sp >= o.sp_cost - 1e-9:
+                            if o.skill_type == "AUTO" and sp["charge_next_attack"]:
+                                o.sp = 0.0
+                                o.sk_activations += 1
+                                strike_scale = sp["atk_scale"]
+                                strike_hits = sp["hits"]
+                                strike_atk_bonus = sp["next_attack_atk_mul"]
+                                if sp["on_hit_dp"] > 0:
+                                    dp = min(eff_max_cost, dp + sp["on_hit_dp"])
+                            elif o.skill_type == "AUTO":
+                                o.activate_skill()
+                if (
                     not o.sk_active
-                    and o.skill_type == "AUTO"
-                    and o.dur == 0
-                    and o.sp >= o.sp_cost - 1e-9
+                    and sp["charge_next_attack"]
+                    and o.sp_type == "INCREASE_WITH_TIME"
                     and o.sp_cost > 0
                 ):
-                    o.sp = 0.0
-                    o.sk_activations += 1
-                    strike_scale = float(o.bb.get("atk_scale", 1.0))
-                    strike_hits = max(1, int(o.bb.get("times", 1)))
+                    if o.max_charges > 1 and o.charges > 0:
+                        o.charges -= 1
+                        o.sk_activations += 1
+                        strike_scale = sp["atk_scale"]
+                        strike_hits = sp["hits"]
+                        strike_atk_bonus = sp["next_attack_atk_mul"]
+                    elif o.max_charges <= 1 and o.sp >= o.sp_cost - 1e-9:
+                        o.sp = 0.0
+                        o.sk_activations += 1
+                        strike_scale = sp["atk_scale"]
+                        strike_hits = sp["hits"]
+                        strike_atk_bonus = sp["next_attack_atk_mul"]
                 elif o.sk_active:
-                    strike_scale = float(o.bb.get("atk_scale", 1.0))
-                    strike_hits = max(1, int(o.bb.get("times", 1)))
+                    strike_scale = sp["atk_scale"]
+                    strike_hits = sp["hits"]
 
                 sub_dmg = ctx.sub_prof_dmg_types.get(o.sub_prof)
-                is_arts = (
-                    sub_dmg == "MAGICAL"
+                dmg_override = sp["dmg_type_override"] if o.sk_active else None
+                is_true = dmg_override == "TRUE"
+                is_arts = (not is_true) and (
+                    dmg_override == "MAGIC"
+                    or sub_dmg == "MAGICAL"
                     or o.profession == "CASTER"
-                    or (sub_dmg is None and o.sub_prof in _LEGACY_ARTS_SUBPROFS)
+                    or (sub_dmg is None and o.sub_prof in LEGACY_ARTS_SUBPROFS)
                     or (o.sub_prof == "phalanx" and o.sk_active)
                     or (o.sub_prof == "artsprotector" and o.sk_active)
                 )
-                is_splash = o.sub_prof in ("splashcaster", "aoesniper", "siegesniper")
+                def_pen = o.talent_profile["def_pen_fixed"] + (
+                    sp["def_pen_fixed"] if o.sk_active else 0.0
+                )
+                res_pen = o.talent_profile["res_pen_fixed"] + (
+                    sp["res_pen_fixed"] if o.sk_active else 0.0
+                )
                 ranged_mul = 0.8 if is_ranged_hit else 1.0
-                eff_hit_atk = atk_val * ranged_mul * strike_scale
+                hit_base_atk = (
+                    atk_val
+                    if strike_atk_bonus == 0.0
+                    else (atk_val + o.base_atk * strike_atk_bonus)
+                )
+                eff_hit_atk = hit_base_atk * ranged_mul * strike_scale
 
-                for tgt in tgts:
-                    for _ in range(strike_hits):
-                        if is_splash:
-                            for e2 in visible_enemies:
-                                if (
-                                    math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
-                                    <= 1.1
-                                ):
-                                    if is_arts:
-                                        eres = e2["res"] * (
-                                            1.0
-                                            - (
-                                                e2["res_debuff_val"]
-                                                if e2["res_debuff_t"] > 0
-                                                else 0.0
-                                            )
+                if o.sub_prof == "bombarder":
+                    rad = 1.5 if (o.sk_active and sp["splash_expand"]) else 1.0
+                    aftershocks = 1 + (sp["aftershock_add"] if o.sk_active else 0)
+                    for tgt in tgts:
+                        for e2 in visible_enemies:
+                            if (
+                                e2["motion"] == "WALK"
+                                and math.hypot(e2["x"] - tgt["x"], e2["y"] - tgt["y"])
+                                <= rad
+                            ):
+                                eff_d = max(0.0, e2["def"] - def_pen)
+                                d = phys_dmg(
+                                    eff_hit_atk, eff_d
+                                ) + aftershocks * phys_dmg(eff_hit_atk * 0.5, eff_d)
+                                e2["hp"] -= d
+                                o.dmg_dealt += d
+                else:
+                    is_splash = o.sub_prof in (
+                        "splashcaster",
+                        "aoesniper",
+                        "siegesniper",
+                        "fortress",
+                    )
+                    splash_rad = 1.5 if (o.sk_active and sp["splash_expand"]) else 1.1
+                    for tgt in tgts:
+                        for _ in range(strike_hits):
+                            if is_splash:
+                                for e2 in visible_enemies:
+                                    if (
+                                        math.hypot(
+                                            e2["x"] - tgt["x"], e2["y"] - tgt["y"]
                                         )
-                                        d = arts_dmg(eff_hit_atk, eres)
-                                    else:
-                                        d = phys_dmg(eff_hit_atk, e2["def"])
-                                    e2["hp"] -= d
-                                    o.dmg_dealt += d
-                        else:
-                            if is_arts:
-                                eres = tgt["res"] * (
-                                    1.0
-                                    - (
-                                        tgt["res_debuff_val"]
-                                        if tgt["res_debuff_t"] > 0
-                                        else 0.0
-                                    )
-                                )
-                                d = arts_dmg(eff_hit_atk, eres)
+                                        <= splash_rad
+                                    ):
+                                        if is_true:
+                                            d = eff_hit_atk
+                                        elif is_arts:
+                                            d = arts_dmg(
+                                                eff_hit_atk, eff_enemy_res(e2, res_pen)
+                                            )
+                                        else:
+                                            d = phys_dmg(
+                                                eff_hit_atk,
+                                                max(0.0, e2["def"] - def_pen),
+                                            )
+                                        e2["hp"] -= d
+                                        o.dmg_dealt += d
                             else:
-                                d = phys_dmg(eff_hit_atk, tgt["def"])
-                            tgt["hp"] -= d
-                            o.dmg_dealt += d
+                                if is_true:
+                                    d = eff_hit_atk
+                                elif is_arts:
+                                    d = arts_dmg(
+                                        eff_hit_atk, eff_enemy_res(tgt, res_pen)
+                                    )
+                                else:
+                                    d = phys_dmg(
+                                        eff_hit_atk, max(0.0, tgt["def"] - def_pen)
+                                    )
+                                tgt["hp"] -= d
+                                o.dmg_dealt += d
+                                if o.sub_prof == "slower":
+                                    tgt["sluggish_t"] = max(tgt["sluggish_t"], 0.8)
+                                if o.sub_prof in ("reaper", "musha"):
+                                    self_h = 50.0 if o.sub_prof == "reaper" else 70.0
+                                    o.hp = min(o.max_hp, o.hp + self_h)
+                                    o.heal_done += self_h
+
+                if o.sk_active and o.ammo > 0:
+                    o.ammo -= 1
+                    if o.ammo <= 0:
+                        o.deactivate_skill()
                 o.atk_cd = interval
 
         # Awake non-medic operators attack sleeping allies/traps in range to wake them up (act42side)
@@ -3378,7 +2879,7 @@ def run_sim(
                     continue
                 if o.sbell_self_freeze_t > 0 or o.freeze_t > 0 or o.chant > 0:
                     continue
-                if o.name == "圣聆初雪" and not o.sk_active:
+                if o.sub_prof == "phalanx" and not o.sk_active:
                     continue
                 rng = o.current_range()
                 woke = False
@@ -3709,9 +3210,14 @@ def run_sim(
                 "dead": o.dead,
                 "ego": o.hsgma_ego_triggered,
                 "sbell_rev": o.sbell_revive_used,
+                "sim_mode": o.sim_mode,
             }
             for o in ops
         ],
+        "sim_modes": {
+            "data": sorted({o.name for o in ops if o.sim_mode == "data"}),
+            "data+hook": sorted({o.name for o in ops if o.sim_mode == "data+hook"}),
+        },
     }
     if verbose:
         mode = f"{'CM' if cm else 'Normal'} Lv{skill_lv} (lag={action_lag}s, click={click_delay}s)"
@@ -3724,7 +3230,7 @@ def run_sim(
             print("  DEATHS:", deaths)
         for st in res["op_stats"]:
             print(
-                f"  {st['name']:<8}@{str(st['pos']):<6}: minHP={st['min_hp']:6.1f}/{st['max_hp']:6.1f} "
+                f"  {st['name']:<8}@{str(st['pos']):<6} [{st['sim_mode']:<9}]: minHP={st['min_hp']:6.1f}/{st['max_hp']:6.1f} "
                 f"({st['min_pct']:5.1f}%) hits={st['hits']:3d} dmg={st['dmg']:7.0f} heal={st['heal']:6.0f} sk={st['sk_act']:2d}"
             )
     return res

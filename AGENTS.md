@@ -135,6 +135,7 @@ ArtificialNights/
 │       ├── prts_plus.py            # Step 0：MAA 作业站（prts.maa.plus）检索与作业下载
 │       ├── extract_data.py         # Step 1：环境自检、干员箱与关卡数据提取
 │       ├── analyze_stage.py        # Step 2：波次时间轴、咽喉与远程安全位分析
+│       ├── operator_engine.py      # Step 3 底层：全干员数据驱动天赋/技能画像解析与增量行为钩子注册表
 │       ├── sim_core.py             # Step 3：离散时间战斗仿真与 SkillDaemon 压测引擎
 │       └── validate_homework.py    # Step 4：MAA 作业静态合规校验
 ├── homework/                       # [本地生成 / 已 gitignore] 已验证通过的 MAA 作业成品
@@ -163,7 +164,8 @@ ArtificialNights/
   - `src/artificial_nights/prts_plus.py`：Step 0 MAA 作业站（`prts.maa.plus`）检索与下载器（默认使用 `stage_source="prts_plus"`，支持 `--owned-only` 按个人干员箱筛选与 `--download` 拉取含 `actions` 的完整作业，默认归类落盘至 `temp/homework/<关卡名称>/prts_plus/`）
   - `src/artificial_nights/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`；`--stage` 以固定文件名落盘至 `temp/homework/<关卡名称>/{level.json,enemies.json,meta.json,summary.md}`）
   - `src/artificial_nights/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器（支持直接传入 `temp/homework/<关卡名称>` 或 `level.json` 自动发现 `enemies.json` 与 `meta.json`）
-  - `src/artificial_nights/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（动态读取 `meta.json` 预置装置、干员阵营与天赋 `blackboard`、`gamedata_const` 分支伤害类型、敌方技能/天赋机制与标准突袭 `runes`，支持全图鉴干员分支引擎并保留 20+ 预设干员精细模型与 `tick_hook` 扩展）
+  - `src/artificial_nights/operator_engine.py`：Step 3 干员数据驱动解析与增量行为钩子模块（直接从游戏数据解析全部干员的天赋/光环/技能黑板/被动/充能/弹药/范围延伸与子职业机制，不再维护全局互斥的 `SPECIALIZED_OPS`；仅为极少数 Unity Prefab 专属状态机干员提供按 `charId` 注册的增量 `OPERATOR_HOOKS`）
+  - `src/artificial_nights/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（动态读取 `meta.json` 预置装置、干员阵营、子职业伤害类型与标准突袭 `runes`，全图鉴干员统一走数据驱动引擎并支持 `OPERATOR_HOOKS` / `register_operator_hook` / `tick_hook` 扩展）
   - `src/artificial_nights/validate_homework.py`：Step 4 通用 MAA 作业静态合规校验器（支持 `--stage-dir temp/homework/<关卡名称>`、`--auto-stage` 与单文件/批量校验 `homework/`，动态读取 `meta.json` 识别全部预置装置）
   - 环境配置位于根目录 `pyproject.toml`、`.python-version` 与 `uv.lock`；推荐使用 `uv run python -B src/artificial_nights/...` 运行（加 `-B` 避免在 `src/artificial_nights/` 生成 `__pycache__`；四步离线工具链仅依赖标准库，未安装 `uv` 时亦可直接 `python -B ...` 运行）。
 - **`user/`（个人可变数据：本地路径配置、账号干员箱与派生缓存）**：
