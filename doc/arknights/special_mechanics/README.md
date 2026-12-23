@@ -15,6 +15,7 @@
 | 文件 | 章节 | 核心内容 |
 | :--- | :--- | :--- |
 | [ms_06_partial_necrosis.md](./ms_06_partial_necrosis.md) | 第 6 章 局部坏死 | 霜星 `IceShield` 掀地板、高爆发速杀思路 |
+| [ms_09_stormwatch.md](./ms_09_stormwatch.md) | 第 9 章 风暴瞭望 | 折射（+70 法抗）、破碎支柱与爆破装置封路、深池飞行兵近地悬浮、方阵光环、守墓石像二阶段飞天 |
 | [ms_15_dissociative_recombination.md](./ms_15_dissociative_recombination.md) | 第 15 章 离解复合 | PRTS 环境（`env_v060_mainline15_prtsCtrl`）、`StopCost`、`CardBoom`、转译基底·α、寒灾回响、防爆货运帮手、磨难险地源石晶簇 |
 
 ## Side Story

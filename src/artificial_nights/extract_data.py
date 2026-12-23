@@ -18,6 +18,19 @@ import os
 import re
 import sys
 
+try:
+    from artificial_nights.stage_resolver import (
+        StageNotFoundError,
+        VALID_STAGE_SOURCES,
+        resolve_stages,
+    )
+except ImportError:
+    from stage_resolver import (
+        StageNotFoundError,
+        VALID_STAGE_SOURCES,
+        resolve_stages,
+    )
+
 WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 USER_DIR = os.path.join(WORKSPACE, "user")
 TEMP_DIR = os.path.join(WORKSPACE, "temp")
@@ -610,7 +623,7 @@ def tile_sym(t):
     return tk.replace("tile_", "")[:2].upper().ljust(2)
 
 
-def extract_stage(gamedata_dir, query, slug=None):
+def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
     os.makedirs(TEMP_DIR, exist_ok=True)
     stage_table = load_game_json(gamedata_dir, os.path.join("excel", "stage_table.json"))
     enemy_db_raw = load_game_json(gamedata_dir, os.path.join("levels", "enemydata", "enemy_database.json"))
@@ -625,28 +638,41 @@ def extract_stage(gamedata_dir, query, slug=None):
     handbook_data = enemy_handbook.get("enemyData", {})
     tile_info = stage_table.get("tileInfo", {})
 
-    q_lower = query.strip().lower()
-    exact_matches = []
-    fuzzy_matches = []
-    for sid, s in stage_table["stages"].items():
-        code = (s.get("code") or "").strip()
-        name = (s.get("name") or "").strip()
-        if code.lower() == q_lower or sid.lower() == q_lower or sid.lower() == q_lower + "#f#" or name.lower() == q_lower:
-            exact_matches.append((sid, s))
-        elif q_lower in code.lower() or q_lower in sid.lower() or q_lower in name.lower():
-            fuzzy_matches.append((sid, s))
+    try:
+        resolved = resolve_stages(
+            query,
+            source=stage_source,
+            expand_hard=True,
+            stage_table=stage_table,
+            gamedata_dir=gamedata_dir,
+        )
+    except (StageNotFoundError, ValueError, RuntimeError) as ex:
+        sys.exit(f"[stage] {ex}")
 
-    matches = exact_matches if exact_matches else fuzzy_matches
+    stages_map = stage_table["stages"]
+    matches = []
+    matched_ids = set()
+    for rec in resolved:
+        sid = rec.stage_id
+        if sid not in stages_map and rec.base_stage_id in stages_map:
+            sid = rec.base_stage_id
+        if sid in stages_map and sid not in matched_ids:
+            matches.append((sid, stages_map[sid]))
+            matched_ids.add(sid)
+
     if not matches:
-        sys.exit(f"[stage] No stage matched query: {query!r}")
+        sys.exit(f"[stage] Resolved stage IDs {[r.stage_id for r in resolved]} not found in local stage_table.json")
 
-    # Expand hardStagedId automatically if exact match found normal stage
-    matched_ids = {sid for sid, _ in matches}
+    # Ensure hardStagedId / #f# / #s are expanded in local stage_table as well (e.g. when source='prts_plus')
     for sid, s in list(matches):
         hsid = s.get("hardStagedId")
-        if hsid and hsid in stage_table["stages"] and hsid not in matched_ids:
-            matches.append((hsid, stage_table["stages"][hsid]))
-            matched_ids.add(hsid)
+        extra_ids = [hsid] if hsid else []
+        if "#" not in sid:
+            extra_ids.extend((f"{sid}#f#", f"{sid}#s"))
+        for cid in extra_ids:
+            if cid and cid in stages_map and cid not in matched_ids:
+                matches.append((cid, stages_map[cid]))
+                matched_ids.add(cid)
 
     safe_slug = slug or re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff]+", "_", query.strip()).strip("_")
     lines = [f"=== Stage Query: {query} (matched {len(matches)} entries) ==="]
@@ -945,6 +971,12 @@ def main():
     p.add_argument("--box", action="store_true", help="提取/同步当前拥有干员全量数据至 user/")
     p.add_argument("--force", action="store_true", help="强制重建 user/owned_operators_full.json")
     p.add_argument("--stage", help="按 code/stageId/中文名 提取关卡（含突袭）至 temp/")
+    p.add_argument(
+        "--stage-source",
+        choices=VALID_STAGE_SOURCES,
+        default="local",
+        help="关卡名称解析数据源：local（默认，本地 stage_table.json）或 prts_plus（MAA 作业站）",
+    )
     p.add_argument("--slug", help="自定义输出文件名后缀（默认由 --stage 自动生成）")
     p.add_argument("--core-bb", nargs="+", help="从 user/owned_operators_full.json 打印指定干员的 blackboard")
     p.add_argument("--upgrade", help='推演升练度属性，格式如 "塞雷娅:E2Lv40,煌:E2Lv60"')
@@ -969,7 +1001,7 @@ def main():
     if args.box:
         extract_owned_operators(get_gd, args.box_file, force=args.force)
     if args.stage:
-        extract_stage(get_gd(), args.stage, slug=args.slug)
+        extract_stage(get_gd(), args.stage, slug=args.slug, stage_source=args.stage_source)
     if args.core_bb:
         dump_core_bb(args.core_bb)
     if args.upgrade:

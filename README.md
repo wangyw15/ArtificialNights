@@ -76,11 +76,14 @@ uv run python -B src/artificial_nights/extract_data.py --box
 - `帮我打一下 6-6，生成普通和突袭通用的 MAA 作业`
 - `怎么用我的 box 挂机打过灰石剧场？`
 
-Agent 会严格按照 [AGENTS.md](AGENTS.md) 中的四步工作流提取真实关卡数据、分析波次与远程仇恨、运行四档及延迟压测，最终在 `homework/<关卡>.json` 生成可直接导入 MAA 的标准 JSON 作业。
+Agent 会严格按照 [AGENTS.md](AGENTS.md) 中的工作流执行：**优先在 MAA 作业站检索**与个人干员箱匹配的现成作业，并用本地工具进行静态校验与战斗仿真（若下载作业未通过本地模拟，会明确提示可能受限于模拟工具覆盖范围并建议先实机尝试）；若网络不可用、无直接可用作业或你指定本地生成，则自动提取真实关卡数据、分析波次与远程仇恨、运行四档及延迟压测，在 `homework/<关卡>.json` 生成可直接导入 MAA 的标准 JSON 作业。
 
 ### 2. 独立使用命令行工具链
 
 ```bash
+# 优先从 MAA 作业站（prts.maa.plus）按个人干员箱检索并下载指定关卡作业
+uv run python -B src/artificial_nights/prts_plus.py 6-5 --owned-only --download 1
+
 # 环境自检（仅检查工作区内配置、干员箱与缓存状态）
 uv run python -B src/artificial_nights/extract_data.py --check-env
 
@@ -108,7 +111,7 @@ ArtificialNights/
 ├── pyproject.toml                  # 项目元数据与依赖配置（uv / Python >=3.13）
 ├── .python-version                 # Python 版本声明（3.13）
 ├── uv.lock                         # uv 依赖锁文件
-├── src/artificial_nights/          # 核心 Python 包与四步工具链
+├── src/artificial_nights/          # 核心 Python 包、作业站检索与四步工具链
 ├── doc/                            # 明日方舟本体机制与 MAA 知识库
 ├── template/                       # 通用配置与 MAA 作业模板
 ├── user/                           # [已忽略] 个人配置、MAA 干员箱导出与解析缓存
@@ -135,9 +138,11 @@ ArtificialNights/
 
 ## 核心特性
 
+- **作业站优先 + 本地生成兜底**：优先通过 `prts_plus.py` 在 MAA 作业站（`prts.maa.plus`）按个人干员箱检索可用作业，并与本地生成作业执行同一套静态合规校验与本地仿真测试（未通过本地仿真时如实提示可能因模拟器未覆盖并建议先尝试）；网络不可用、无匹配作业或用户指定生成时无缝回退本地四步闭环生成。
 - **真实游戏数据驱动**：直接读取解包 `gamedata`（`excel/` 与 `levels/`）及个人干员箱导出，精确计算属性插值、潜能加成、天赋、攻击范围与技能黑板数值，不凭记忆臆测新/异格干员机制。
-- **任意数据源兼容**：根目录直接面向 `gamedata`（包含 `excel/` 与 `levels/`），兼容 `Kengxxiao/ArknightsGameData`、`ArknightsAssets/ArknightsGamedata` 及其他解包或精简检出源。
-- **四步闭环自动化工具链（位于 `src/artificial_nights/`，核心离线流程零第三方依赖）**：
+- **任意数据源兼容**：根目录直接面向 `gamedata`（包含 `excel/` 与 `levels/`），兼容 `Kengxxiao/ArknightsGameData`、`ArknightsAssets/ArknightsGamedata` 及其他解包或精简检出源；关卡名解析模块 `stage_resolver.py` 同时支持本地 `stage_table.json`（默认）与作业站 `/arknights/level`。
+- **完整自动化工具链（位于 `src/artificial_nights/`，核心离线四步零第三方依赖）**：
+  0. `prts_plus.py` & `stage_resolver.py`：关卡名统一解析、MAA 作业站按干员箱检索与完整作业下载。
   1. `extract_data.py`：环境自检、干员箱增量解析（`sha256` 校验）、普通/突袭关卡与预置装置提取。
   2. `analyze_stage.py`：波次精确时间轴、高流量地面咽喉统计、远程敌人欧氏射程安全位分析。
   3. `sim_core.py`：离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 盲开执行器，内置 20+ 核心干员模型。

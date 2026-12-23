@@ -2,12 +2,13 @@
 
 > 返回目录：[MAA 作业与运行期机制知识库](./README.md) | [知识库总目录](../README.md)
 
-一个作业定稿前，必须**直接解析最终生成的 `homework/<关卡>.json`** 通过以下检验：
+一个作业定稿前（无论是**本地生成**还是**从 MAA 作业站下载**），都必须**直接解析目标 `homework/<关卡>.json`** 执行以下同一套校验与仿真流程：
 
 ## 1. 静态合规（`src/artificial_nights/validate_homework.py`）
 - JSON 语法合法、编队 `<= 12`、全员已拥有且技能已解锁；
-- `AUTO` 技能 `skill_usage == 0`；
-- 坐标合法且 `buildableType` 匹配、避开突袭 `global_forbid_location` 禁用地块；
+- `opers[].requirements` 合法且可核验项（`elite`/`level`/`potential`）不超出个人干员箱；对含 `skill_level`/`module` 要求的下载作业核查并明确提示风险；
+- `AUTO`/`PASSIVE` 技能 `skill_usage == 0`（含 `SkillUsage` 切换校验），禁止对 `skill_usage: 1` 手动干员同时写显式 `Skill`；
+- 坐标合法且 `buildableType` 匹配、避开突袭 `global_forbid_location` 禁用地块；自动识别关卡 `predefines.tokenCards` 预置装置（如爆破装置不计入长期占格）；
 - 无重叠/重复部署、同屏人数 `<= 普通与突袭双上限`。
 
 ## 2. 四档基础仿真（`sim_core.run_stress_matrix`）
@@ -15,8 +16,13 @@
 - 不依赖一次性免死/复活（圣聆初雪复生、斩业星熊我执、煌锁血）兜底。
 
 ## 3. 鲁棒性压测
-- `action_lag`（`0.0s ~ 1.5s`）与盲开 `click_delay`（`0.2s ~ 2.6s`）扫描全过，并建议加测 `strict_daemon_manual=True`（验证前置部署期不依赖非先锋手动技能救急）；
+- `action_lag`（`0.0s ~ 1.5s`）与盲开 `click_delay`（`0.0s ~ 2.6s`；其中 **`click_delay=0.0s` 下界**专抓带 `costs` 门控的 `Retreat` 过早撤退，例如拆柱干员在支柱倒塌前被撤退）扫描全过；
+- 同时验证 `strict_daemon_manual=True`（前置部署期不依赖非先锋手动技能救急）与 `strict_daemon_manual=False` 双模式，确保显式 `Skill` + `SkillUsage` 交接在两种 MAA 行为口径下均不卡轴、不相位偏移；
 - 若存在远程敌人，同时通过原始 `rangeRadius`（`ranged_pad=0.0`）与碰撞体保守补偿（`ranged_pad=0.35`）双口径压测；
 - 若存在等长岔路，双寻路偏好全过；
 - 若关卡含多波次长等待（`maxTimeWaitingForNextWave >= 60s`，如 MT-9 或剿灭），仿真需相应调大 `max_t`（如 `650s+`），避免提前截断漏测后期波次；
 - 关键机制保守降级压测（例如：艾雅法拉随机初技力按最低 `7` 算、迷迭香忽略随机晕眩按 `0%` 算、斩业星熊 S1 按不反伤远程算、凯尔希·思衡托 S2 测零溅射极限、拉特兰通缉测严格连续 8s 离开即清零）。
+
+## 4. 本地生成作业 vs 作业站下载作业的不通过处理
+- **本地自生成作业**：上述四档基础仿真与鲁棒性压测**必须全部通过**（0 漏怪、0 阵亡、不依赖免死兜底），任一档失败都应调整阵型或配队复测，不可跳过。
+- **MAA 作业站下载作业**：执行同一套静态合规校验与本地仿真测试；若本地模拟测试未通过，**应明确提示用户“本地测试未通过”，说明可能是本地模拟工具尚不完善、未覆盖该作业涉及的部分干员/模组/专精或关卡特殊机制，建议用户先在游戏/MAA 中直接尝试**（如实机不稳，再换其他候选或转为本地生成）。

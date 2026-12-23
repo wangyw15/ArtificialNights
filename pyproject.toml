@@ -20,6 +20,7 @@ dependencies = [
 an-extract = "artificial_nights.extract_data:main"
 an-analyze = "artificial_nights.analyze_stage:main"
 an-validate = "artificial_nights.validate_homework:main"
+an-prts-plus = "artificial_nights.prts_plus:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/artificial_nights"]

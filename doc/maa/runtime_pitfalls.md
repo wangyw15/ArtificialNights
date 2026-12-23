@@ -25,3 +25,13 @@
 ## 7. 应对 `CardBoom` 封锁队列的“高费避雷针”
 - 当敌方具备封锁待部署区最高费干员的技能（如第 15 章「静滞虚幻·α」的 `CardBoom`，详见 [第 15 章特殊机制](../arknights/special_mechanics/ms_15_dissociative_recombination.md)）时，若该干员排在 MAA `Deploy` 队列中会直接卡死后续部署 20 秒。
 - **通用解法**：在 `opers` 中额外携带 1 名**全队最高费但不上场（或放最后部署）**的干员（如 26 费斩业星熊）专门吸收封锁，让其余干员 0 封锁顺畅展开。
+
+## 8. `opers[].requirements` 与 MAA 自动编队拦截机制
+- 现代版本 MAA（如 v6.23+）在勾选「自动编队」且未勾选「忽略干员属性要求」时，会**严格校验**作业 `opers[].requirements` 中的 `elite`、`level`、`skill_level`、`module`、`module_level`、`potential`，任一项不满足都会直接判定干员不可用并中止战斗。
+- 由于 MAA 干员识别导出文件 `user/Arknights_OperBox_Export.json` 仅包含 `elite`、`level`、`potential`，**不包含技能等级与模组信息**：
+  - 从作业站（`prts.maa.plus`）下载的作业须**完整保留原 `requirements` 字段**，交付前应通过 `prts_plus.py` / `validate_homework.py` 核验可比对的精英/等级/潜能并明确提示无法核验的技能等级与模组门槛（若超出账号练度，优先换候选或转本地生成）；
+  - 本地自生成作业亦应**保留 `requirements` 字段**，按当前个人干员箱实测练度准确填写 `elite`/`level`（及依赖减费潜能时的 `potential`），切勿臆测写入高于账号练度的值或未经确认的 `skill_level`（尤其是专精）/ `module`，避免反过来拦截用户自身的自动编队。
+
+## 9. 禁止对 `skill_usage: 1` 的手动干员再写显式 `Skill` 动作
+- 若某手动技能干员在 `opers` 中已设为 `skill_usage: 1`，同时又在 `actions` 中对其写了显式 `{"type": "Skill", "name": "..."}`：当实际运行出现 `click_delay < action_lag` 时，MAA 会先由 `skill_usage: 1` 自动点击释放技能，导致随后的显式 `Skill` 动作进入死等下一轮 CD（卡死后续整个部署队列数十秒，常见于桃金娘、凯尔希·思衡托等）。
+- **正确写法**：需要精确触发一次手动技能时，在 `opers` 中将初始 `skill_usage` 设为 **`0`** → 在目标时机执行显式 `{"type": "Skill", "name": "..."}` → 紧跟 `{"type": "SkillUsage", "name": "...", "skill_usage": 1}` 交回 `SkillDaemon` 自动循环。该写法同时保证 `strict_daemon_manual=True` 与 `False` 下行为完全一致。
