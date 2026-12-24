@@ -25,7 +25,7 @@ dev = [
 an-extract = "artificial_nights.data.extract:main"
 an-analyze = "artificial_nights.analyze_stage:main"
 an-validate = "artificial_nights.validate_homework:main"
-an-prts-plus = "artificial_nights.prts_plus:main"
+an-prts-plus = "artificial_nights.prts_plus.client:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/artificial_nights"]

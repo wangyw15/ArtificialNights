@@ -21,7 +21,7 @@
 | 需显式 `Skill` 精准开一次再挂机的手动技能 | 初始 **`0`** → `SkillUsage` **`1`** | 严禁在 `skill_usage: 1` 状态下再写显式 `Skill`（易在 `click_delay < action_lag` 时卡死队列，详见 [runtime_pitfalls.md](./runtime_pitfalls.md)） |
 
 ## 3. `opers[].requirements` 保留与填写规范
-- **作业站下载的作业**：落盘时**完整保留**原始 `requirements` 字段，不得删改；通过 `prts_plus.py` 与 `validate_homework.py` 自动核验精英/等级/潜能并提示无法从干员箱核验的技能等级与模组要求。
+- **作业站下载的作业**：落盘时**完整保留**原始 `requirements` 字段，不得删改；通过 `prts_plus/client.py` 与 `validate_homework.py` 自动核验精英/等级/潜能并提示无法从干员箱核验的技能等级与模组要求。
 - **本地自生成作业**：每个 `opers` 条目同样**保留 `requirements` 字段**，规范如下：
   - 按当前个人干员箱（`user/Arknights_OperBox_Export.json`）与实测仿真准确填写 `elite` 和 `level`（严格 `<=` 个人干员箱实际练度）；
   - 若轴对减费潜能存在依赖（如开局 6 费砾、8 费桃金娘），一并标注 `potential`（严格 `<=` 实际潜能）；

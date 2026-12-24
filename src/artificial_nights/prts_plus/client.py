@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 MAA 作业站（prts.maa.plus）自动检索与作业获取模块：
-  1. 复用 data.stage_resolver 将关卡代号（如 6-5、GT-3、MT-9、15-17）、关卡中文名（如 灰石剧场、解决谁？、意外之旅）
-     或标准 stage_id（如 main_06-05、a001_03）解析为规范关卡信息（本模块默认使用 prts_plus 线上数据源，
-     亦可通过 stage_source="local" / --stage-source local 切换为本地 stage_table.json）；
+  1. 从 MAA 作业站 /arknights/level 拉取关卡列表并复用 data.stage_resolver.match_stages
+     将关卡代号（如 6-5、GT-3、MT-9、15-17）、关卡中文名（如 灰石剧场、解决谁？、意外之旅）或标准 stage_id（如 main_06-05、a001_03）
+     解析为规范关卡信息（默认使用 prts_plus 线上数据源，亦可通过 stage_source="local" / --stage-source local 切换为本地 stage_table.json）；
   2. 调用 /copilot/query 按热度/浏览量/最新排序检索对应关卡的 MAA 作业列表，支持干员包含/排除、
      关键词过滤、难度筛选、个人干员箱（user/Arknights_OperBox_Export.json）匹配及防误匹配校验；
   3. 调用 /copilot/get/{id} 拉取包含完整 actions 动作轴的标准 MAA 作业 JSON，并支持直接落盘。
@@ -18,20 +18,22 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import httpx2
+if TYPE_CHECKING:
+    import httpx2
+
+if not __package__:
+    _src_dir = str(Path(__file__).resolve().parents[2])
+    if _src_dir not in sys.path:
+        sys.path.insert(0, _src_dir)
 
 try:
     from artificial_nights.data import (
-        DEFAULT_PRTS_PLUS_BASE_URL,
-        DEFAULT_TIMEOUT,
-        DEFAULT_USER_AGENT,
         VALID_STAGE_SOURCES,
         StageNotFoundError,
         StageRecord,
         StageSource,
-        load_prts_plus_stages,
         match_stages,
         resolve_stages,
         stage_subdir,
@@ -39,18 +41,13 @@ try:
     from artificial_nights.paths import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
-        TEMP_MISC_DIR,
     )
 except ImportError:
     from data import (
-        DEFAULT_PRTS_PLUS_BASE_URL,
-        DEFAULT_TIMEOUT,
-        DEFAULT_USER_AGENT,
         VALID_STAGE_SOURCES,
         StageNotFoundError,
         StageRecord,
         StageSource,
-        load_prts_plus_stages,
         match_stages,
         resolve_stages,
         stage_subdir,
@@ -58,15 +55,30 @@ except ImportError:
     from paths import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
-        TEMP_MISC_DIR,
     )
 
-DEFAULT_BASE_URL = DEFAULT_PRTS_PLUS_BASE_URL
-DEFAULT_STAGE_SOURCE: StageSource = "prts_plus"
-
-DEFAULT_OUT_DIR = TEMP_MISC_DIR / "prts_plus"
-
-VALID_ORDER_BY = ("hot", "views", "id")
+if __package__:
+    from .common import (
+        DEFAULT_BASE_URL,
+        DEFAULT_OUT_DIR,
+        DEFAULT_STAGE_SOURCE,
+        DEFAULT_TIMEOUT,
+        VALID_ORDER_BY,
+        PrtsPlusError,
+        create_http_client,
+        request_json,
+    )
+else:
+    from artificial_nights.prts_plus.common import (
+        DEFAULT_BASE_URL,
+        DEFAULT_OUT_DIR,
+        DEFAULT_STAGE_SOURCE,
+        DEFAULT_TIMEOUT,
+        VALID_ORDER_BY,
+        PrtsPlusError,
+        create_http_client,
+        request_json,
+    )
 
 # 兼容导出别名
 LevelInfo = StageRecord
@@ -204,10 +216,6 @@ def check_opers_requirements(
         unverified=unverified_all,
         has_mastery_or_module=has_mm,
     )
-
-
-class PrtsPlusError(RuntimeError):
-    """prts.maa.plus 接口调用或解析错误。"""
 
 
 @dataclass(slots=True)
@@ -414,6 +422,33 @@ class QueryResult:
     items: list[CopilotSummary]
 
 
+def parse_prts_plus_stage(data: dict[str, Any]) -> StageRecord:
+    """将 prts.maa.plus /arknights/level 返回的单条关卡 JSON 转换为统一的 StageRecord。"""
+    stage_id = str(data.get("stage_id") or "").strip()
+    cat_three = str(data.get("cat_three") or "").strip()
+    diff = ""
+    if stage_id.lower().endswith("#f#") or "突袭" in cat_three:
+        diff = "FOUR_STAR"
+    elif "磨难" in cat_three or "险地" in cat_three:
+        diff = "SIX_STAR"
+    elif "标准" in cat_three:
+        diff = "NORMAL"
+    elif stage_id.lower().endswith("#s"):
+        diff = "SIX_STAR"
+    return StageRecord(
+        stage_id=stage_id,
+        level_id=str(data.get("level_id") or "").strip(),
+        code=cat_three,
+        name=str(data.get("name") or "").strip(),
+        cat_one=str(data.get("cat_one") or "").strip(),
+        cat_two=str(data.get("cat_two") or "").strip(),
+        difficulty=diff,
+        width=int(data.get("width") or 0),
+        height=int(data.get("height") or 0),
+        raw=data,
+    )
+
+
 def _parse_content_json(raw_content: Any) -> dict[str, Any]:
     if isinstance(raw_content, dict):
         return raw_content
@@ -517,11 +552,9 @@ class PrtsPlusClient:
         self._gamedata_dir = gamedata_dir
         self._config_path = config_path
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or create_http_client(
             base_url=self.base_url,
             timeout=timeout,
-            headers={"User-Agent": DEFAULT_USER_AGENT},
-            follow_redirects=True,
         )
         self._levels_cache: list[StageRecord] | None = None
 
@@ -538,38 +571,24 @@ class PrtsPlusClient:
     def _get_json(
         self, path: str, params: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        try:
-            resp = self._client.get(path, params=params)
-            resp.raise_for_status()
-            payload = resp.json()
-        except httpx2.HTTPError as ex:
-            raise PrtsPlusError(f"请求 {self.base_url}{path} 失败: {ex}") from ex
-        except ValueError as ex:
-            raise PrtsPlusError(
-                f"解析 {self.base_url}{path} 响应 JSON 失败: {ex}"
-            ) from ex
+        return request_json(
+            self._client,
+            path,
+            base_url=self.base_url,
+            params=params,
+        )
 
-        if not isinstance(payload, dict):
-            raise PrtsPlusError(f"接口 {path} 返回格式异常: 预期 JSON 对象")
-        status_code = payload.get("status_code")
-        if status_code is not None and int(status_code) != 200:
-            msg = payload.get("message") or payload.get("data") or "未知错误"
-            raise PrtsPlusError(
-                f"接口 {path} 返回错误 (status_code={status_code}): {msg}"
-            )
-        return payload
-
-    def get_levels(self, *, force_refresh: bool = False) -> list[StageRecord]:
-        """获取并缓存 MAA 作业站全量关卡列表（/arknights/level）。"""
+    def load_stages(self, *, force_refresh: bool = False) -> list[StageRecord]:
+        """从 MAA 作业站（/arknights/level）加载并缓存全量关卡元数据。"""
         if self._levels_cache is not None and not force_refresh:
             return self._levels_cache
-        try:
-            self._levels_cache = load_prts_plus_stages(
-                base_url=self.base_url,
-                http_client=self._client,
-            )
-        except RuntimeError as ex:
-            raise PrtsPlusError(str(ex)) from ex
+        payload = self._get_json("/arknights/level")
+        raw_levels = payload.get("data")
+        if not isinstance(raw_levels, list):
+            raise PrtsPlusError("/arknights/level 返回数据缺少关卡列表")
+        self._levels_cache = [
+            parse_prts_plus_stage(item) for item in raw_levels if isinstance(item, dict)
+        ]
         return self._levels_cache
 
     def resolve_stage(
@@ -577,19 +596,22 @@ class PrtsPlusClient:
         stage_query: str,
         *,
         source: StageSource | None = None,
+        expand_hard: bool = False,
     ) -> list[StageRecord]:
         """将关卡代号、中文名或 stage_id 解析为按相关度排序的 StageRecord 列表（默认使用 prts_plus 数据源）。"""
         effective_source = source or self.stage_source
-        prts_records = self.get_levels() if effective_source == "prts_plus" else None
+        if effective_source == "prts_plus":
+            return match_stages(
+                self.load_stages(),
+                stage_query,
+                expand_hard=expand_hard,
+            )
         return resolve_stages(
             stage_query,
-            source=effective_source,
-            expand_hard=False,
+            source="local",
+            expand_hard=expand_hard,
             gamedata_dir=self._gamedata_dir,
             config_path=self._config_path,
-            prts_records=prts_records,
-            base_url=self.base_url,
-            http_client=self._client,
         )
 
     def _query_raw(
@@ -871,6 +893,43 @@ def save_homework(detail: CopilotDetail, output_path: str | Path) -> Path:
 def _safe_filename_part(text: str) -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\s]+', "_", (text or "").strip()).strip("_")
     return cleaned or "stage"
+
+
+def load_stages(
+    *,
+    base_url: str = DEFAULT_BASE_URL,
+    timeout: float = DEFAULT_TIMEOUT,
+    http_client: Any | None = None,
+) -> list[StageRecord]:
+    """便捷函数：从 MAA 作业站（/arknights/level）加载全部关卡元数据。"""
+    with PrtsPlusClient(
+        base_url=base_url,
+        timeout=timeout,
+        client=http_client,
+    ) as client:
+        return client.load_stages()
+
+
+def resolve_prts_plus_stages(
+    stage_query: str,
+    *,
+    expand_hard: bool = False,
+    prts_records: Sequence[StageRecord] | None = None,
+    base_url: str = DEFAULT_BASE_URL,
+    timeout: float = DEFAULT_TIMEOUT,
+    http_client: Any | None = None,
+) -> list[StageRecord]:
+    """便捷函数：使用 MAA 作业站（prts.maa.plus /arknights/level）关卡数据源解析关卡名称/代号。"""
+    records = (
+        prts_records
+        if prts_records is not None
+        else load_stages(
+            base_url=base_url,
+            timeout=timeout,
+            http_client=http_client,
+        )
+    )
+    return match_stages(records, stage_query, expand_hard=expand_hard)
 
 
 def search_copilots(

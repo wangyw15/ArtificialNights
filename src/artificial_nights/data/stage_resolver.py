@@ -6,7 +6,7 @@
 
 支持两种数据源（通过 source 参数切换，默认使用本地解包数据 "local"）：
   - "local"     : 读取本地 gamedata 下的 excel/stage_table.json（纯标准库、离线可用）
-  - "prts_plus" : 读取 MAA 作业站 https://prts.maa.plus/arknights/level（按需延迟导入 httpx2）
+  - "prts_plus" : 按需委托 prts_plus.client 读取 MAA 作业站 https://prts.maa.plus/arknights/level
 """
 
 from __future__ import annotations
@@ -23,10 +23,6 @@ StageSource = Literal["local", "prts_plus"]
 
 DEFAULT_STAGE_SOURCE: StageSource = "local"
 VALID_STAGE_SOURCES: tuple[StageSource, ...] = ("local", "prts_plus")
-
-DEFAULT_PRTS_PLUS_BASE_URL = "https://prts.maa.plus"
-DEFAULT_TIMEOUT = 15.0
-DEFAULT_USER_AGENT = "ArtificialNights/0.1 (https://github.com/MaaAssistantArknights)"
 
 try:
     from artificial_nights.paths import DEFAULT_CONFIG_PATH
@@ -71,37 +67,6 @@ class StageRecord:
             hard_stage_id=str(hard_id).strip() if hard_id else None,
             raw=data,
         )
-
-    @classmethod
-    def from_prts_plus(cls, data: dict[str, Any]) -> StageRecord:
-        stage_id = str(data.get("stage_id") or "").strip()
-        cat_three = str(data.get("cat_three") or "").strip()
-        diff = ""
-        if stage_id.lower().endswith("#f#") or "突袭" in cat_three:
-            diff = "FOUR_STAR"
-        elif "磨难" in cat_three or "险地" in cat_three:
-            diff = "SIX_STAR"
-        elif "标准" in cat_three:
-            diff = "NORMAL"
-        elif stage_id.lower().endswith("#s"):
-            diff = "SIX_STAR"
-        return cls(
-            stage_id=stage_id,
-            level_id=str(data.get("level_id") or "").strip(),
-            code=cat_three,
-            name=str(data.get("name") or "").strip(),
-            cat_one=str(data.get("cat_one") or "").strip(),
-            cat_two=str(data.get("cat_two") or "").strip(),
-            difficulty=diff,
-            width=int(data.get("width") or 0),
-            height=int(data.get("height") or 0),
-            raw=data,
-        )
-
-    @classmethod
-    def from_api(cls, data: dict[str, Any]) -> StageRecord:
-        """兼容原 LevelInfo.from_api 别名。"""
-        return cls.from_prts_plus(data)
 
     @property
     def cat_three(self) -> str:
@@ -202,56 +167,6 @@ def load_local_stages(
         StageRecord.from_local_stage(sid, sdata)
         for sid, sdata in stages.items()
         if isinstance(sdata, dict)
-    ]
-
-
-def load_prts_plus_stages(
-    *,
-    base_url: str = DEFAULT_PRTS_PLUS_BASE_URL,
-    timeout: float = DEFAULT_TIMEOUT,
-    http_client: Any | None = None,
-) -> list[StageRecord]:
-    """从 MAA 作业站（/arknights/level）加载全部关卡元数据。"""
-    import httpx2
-
-    owns_client = http_client is None
-    client = http_client or httpx2.Client(
-        base_url=base_url.rstrip("/"),
-        timeout=timeout,
-        headers={"User-Agent": DEFAULT_USER_AGENT},
-        follow_redirects=True,
-    )
-    try:
-        resp = client.get("/arknights/level")
-        resp.raise_for_status()
-        payload = resp.json()
-    except httpx2.HTTPError as ex:
-        raise RuntimeError(
-            f"请求 {base_url.rstrip('/')}/arknights/level 失败: {ex}"
-        ) from ex
-    except ValueError as ex:
-        raise RuntimeError(f"解析 /arknights/level 响应 JSON 失败: {ex}") from ex
-    finally:
-        if owns_client:
-            client.close()
-
-    if not isinstance(payload, dict):
-        raise RuntimeError("/arknights/level 返回格式异常: 预期 JSON 对象")
-    status_code = payload.get("status_code")
-    if status_code is not None and int(status_code) != 200:
-        msg = payload.get("message") or payload.get("data") or "未知错误"
-        raise RuntimeError(
-            f"/arknights/level 返回错误 (status_code={status_code}): {msg}"
-        )
-
-    raw_levels = payload.get("data")
-    if not isinstance(raw_levels, list):
-        raise RuntimeError("/arknights/level 返回数据缺少关卡列表")
-
-    return [
-        StageRecord.from_prts_plus(item)
-        for item in raw_levels
-        if isinstance(item, dict)
     ]
 
 
@@ -433,8 +348,8 @@ def resolve_stages(
     gamedata_dir: str | Path | None = None,
     config_path: str | Path = DEFAULT_CONFIG_PATH,
     prts_records: Sequence[StageRecord] | None = None,
-    base_url: str = DEFAULT_PRTS_PLUS_BASE_URL,
-    timeout: float = DEFAULT_TIMEOUT,
+    base_url: str | None = None,
+    timeout: float | None = None,
     http_client: Any | None = None,
 ) -> list[StageRecord]:
     """
@@ -442,7 +357,7 @@ def resolve_stages(
 
     参数：
       - stage_query: 关卡代号、中文名、多词组合或 stage_id。
-      - source: 数据源，可选 "local"（默认，本地 stage_table.json）或 "prts_plus"（MAA 作业站 /arknights/level）。
+      - source: 数据源，可选 "local"（默认，本地 stage_table.json）或 "prts_plus"（委托 prts_plus.client）。
       - expand_hard: 是否自动展开对应突袭/险地关（#f# / #s / hardStagedId）。
     """
     if source not in VALID_STAGE_SOURCES:
@@ -456,15 +371,20 @@ def resolve_stages(
             gamedata_dir=gamedata_dir,
             config_path=config_path,
         )
-    else:
-        records = (
-            prts_records
-            if prts_records is not None
-            else load_prts_plus_stages(
-                base_url=base_url,
-                timeout=timeout,
-                http_client=http_client,
-            )
-        )
+        return match_stages(records, stage_query, expand_hard=expand_hard)
 
-    return match_stages(records, stage_query, expand_hard=expand_hard)
+    try:
+        from artificial_nights.prts_plus.client import resolve_prts_plus_stages
+    except ImportError:
+        from prts_plus.client import resolve_prts_plus_stages
+
+    kwargs: dict[str, Any] = {
+        "expand_hard": expand_hard,
+        "prts_records": prts_records,
+        "http_client": http_client,
+    }
+    if base_url is not None:
+        kwargs["base_url"] = base_url
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    return resolve_prts_plus_stages(stage_query, **kwargs)

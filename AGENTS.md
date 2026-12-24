@@ -135,8 +135,11 @@ ArtificialNights/
 │       │   ├── __init__.py         # 对外公开入口（stage / stage_resolver 与按需延迟导出的 extract 接口）
 │       │   ├── extract.py          # Step 1：环境自检、干员箱与关卡数据提取
 │       │   ├── stage.py            # 通用 temp/homework/<关卡> 目录规范、动态预置装置/元数据与 runes 解析
-│       │   └── stage_resolver.py   # 通用关卡名称解析（支持 local / prts_plus 双数据源，默认 local）
-│       ├── prts_plus.py            # Step 0：MAA 作业站（prts.maa.plus）检索与作业下载
+│       │   └── stage_resolver.py   # 通用关卡名称解析（本地 stage_table.json 与多层匹配，默认 local）
+│       ├── prts_plus/              # Step 0：MAA 作业站（prts.maa.plus）关卡解析与作业检索下载子包
+│       │   ├── __init__.py         # 对外公开入口（common 与按需延迟导出的 client 接口）
+│       │   ├── common.py           # 子包公用常量、PrtsPlusError 异常与 HTTP JSON 请求辅助函数
+│       │   └── client.py           # Step 0：MAA 作业站客户端、关卡解析、干员箱/requirements 核验与 CLI 入口
 │       ├── analyze_stage.py        # Step 2：波次时间轴、咽喉与远程安全位分析
 │       ├── simulator/              # Step 3：战斗仿真引擎子包（__init__.py 统一导出对外入口）
 │       │   ├── __init__.py         # 对外公开入口（StageContext、run_sim、run_stress_matrix、OperatorHook 等）
@@ -175,9 +178,12 @@ ArtificialNights/
   - `src/artificial_nights/data/`（Step 1 关卡数据、名称解析与提取工具子包）：
     - `__init__.py`：统一导出 `stage` 与 `stage_resolver` 公开符号，并按需延迟导出 `extract` 接口，外部文件统一从 `artificial_nights.data` 导入
     - `stage.py`：统一 `temp/homework/<关卡名称>/` 固定文件名路径规范、`meta.json` 预置装置/特殊地块动态加载、`runes` 难度掩码与禁格解析、干员阵营判定的共用底层模块
-    - `stage_resolver.py`：通用关卡名称解析模块（支持 `source="local"` 本地 `stage_table.json` 与 `source="prts_plus"` 线上关卡列表，默认 `"local"`）
+    - `stage_resolver.py`：通用关卡名称解析模块（默认 `source="local"` 读取本地 `stage_table.json` 与统一多层匹配，`source="prts_plus"` 时按需委托 `prts_plus.client`）
     - `extract.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`；`--stage` 以固定文件名落盘至 `temp/homework/<关卡名称>/{level.json,enemies.json,meta.json,summary.md}`）
-  - `src/artificial_nights/prts_plus.py`：Step 0 MAA 作业站（`prts.maa.plus`）检索与下载器（默认使用 `stage_source="prts_plus"`，支持 `--owned-only` 按个人干员箱筛选与 `--download` 拉取含 `actions` 的完整作业，默认归类落盘至 `temp/homework/<关卡名称>/prts_plus/`）
+  - `src/artificial_nights/prts_plus/`（Step 0 MAA 作业站 `prts.maa.plus` 关卡解析、检索与下载子包）：
+    - `__init__.py`：统一导出 `common` 公开符号，并按需延迟导出 `client` 接口，外部文件统一从 `artificial_nights.prts_plus` 导入
+    - `common.py`：子包公用常量（`DEFAULT_BASE_URL`、`DEFAULT_TIMEOUT`、`DEFAULT_USER_AGENT`、`DEFAULT_OUT_DIR`、`VALID_ORDER_BY` 等）、`PrtsPlusError` 异常与 HTTP 客户端/JSON 请求校验辅助函数（`create_http_client`、`request_json`）
+    - `client.py`：Step 0 MAA 作业站关卡拉取/解析、检索与下载器（默认使用 `stage_source="prts_plus"`，支持 `--owned-only` 按个人干员箱筛选与 `--download` 拉取含 `actions` 的完整作业，默认归类落盘至 `temp/homework/<关卡名称>/prts_plus/`）
   - `src/artificial_nights/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器（支持直接传入 `temp/homework/<关卡名称>` 或 `level.json` 自动发现 `enemies.json` 与 `meta.json`）
   - `src/artificial_nights/simulator/`（Step 3 战斗仿真引擎子包，不再维护全局互斥的 `SPECIALIZED_OPS`，所有干员均直接消费游戏解包数据）：
     - `util.py`：干员数据驱动通用基础工具（黑板查询 `bb_lookup` 与攻击范围延伸 `extend_range_grids`）
@@ -206,7 +212,7 @@ ArtificialNights/
 处理任何新关卡请求（如“怎么打 X-Y”或“给个 X-Y 的作业”）时，优先复用 `src/artificial_nights/` 工具链，遵循 **“先检索 MAA 作业站 → 统一本地校验与模拟 → 无可用现成作业再本地生成”** 的闭环流程：
 
 ### Step 0：优先在 MAA 作业站（`prts.maa.plus`）搜索可用作业
-1. **默认优先检索作业站**：除非用户明确指定本地生成（例如要求自行排轴、定制配队或禁用在线作业），否则先运行 `uv run python -B src/artificial_nights/prts_plus.py <关卡code或名称> --owned-only`（按需加 `--difficulty 2/3`、`--max-missing 0`、`--strict-req`、`--no-mastery`、`--limit 10`；联网请求仅将该单次只读检索/下载命令在沙箱外执行），检索与当前个人干员箱及 `requirements` 练度要求匹配的现成作业。
+1. **默认优先检索作业站**：除非用户明确指定本地生成（例如要求自行排轴、定制配队或禁用在线作业），否则先运行 `uv run python -B src/artificial_nights/prts_plus/client.py <关卡code或名称> --owned-only`（按需加 `--difficulty 2/3`、`--max-missing 0`、`--strict-req`、`--no-mastery`、`--limit 10`；联网请求仅将该单次只读检索/下载命令在沙箱外执行），检索与当前个人干员箱及 `requirements` 练度要求匹配的现成作业。
 2. **下载与统一规范校验**：若存在与干员箱、目标难度（普通/突袭）及 `requirements` 练度要求匹配的直接可用作业，使用 `--download 1` 拉取完整作业 JSON（含 `actions`，**完整保留原始 `requirements` 字段**），按与本地生成作业**相同的格式规范**落盘至 `homework/<关卡>.json`，并执行本地数据提取（Step 1）+ 静态合规校验（`validate_homework.py`）+ 本地战斗仿真测试（`simulator.run_stress_matrix`）：
    - **若存在 `requirements` 练度/技能等级/模组门槛**：若精英/等级/潜能明确高于个人干员箱，应优先尝试其他符合练度的候选作业或转本地生成；若仅含干员箱无法核验的技能等级/模组要求，交付时须明确提醒用户核对（或在 MAA 勾选「忽略干员属性要求」）。
    - **若本地模拟测试通过**：直接交付该作业（注明作业站来源 `maa://<id>`、原作者、编队与 `homework/<关卡>.json` 路径），无需重复从零编写。
