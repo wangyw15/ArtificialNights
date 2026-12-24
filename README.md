@@ -56,10 +56,10 @@
 uv sync
 
 # 1. 检查个人配置、干员箱及本地 gamedata 核心表可读性
-uv run python -B src/artificial_nights/extract_data.py --check-env --verify-gamedata
+uv run python -B src/artificial_nights/data/extract.py --check-env --verify-gamedata
 
 # 2. 解析个人干员箱，生成 user/owned_operators_full.json 与 user/owned_operators_summary.txt
-uv run python -B src/artificial_nights/extract_data.py --box
+uv run python -B src/artificial_nights/data/extract.py --box
 ```
 
 看到 `[READY]` 即表示配置完成。
@@ -85,13 +85,13 @@ Agent 会严格按照 [AGENTS.md](AGENTS.md) 中的工作流执行：**优先在
 uv run python -B src/artificial_nights/prts_plus.py 6-5 --owned-only --download 1
 
 # 环境自检（仅检查工作区内配置、干员箱与缓存状态）
-uv run python -B src/artificial_nights/extract_data.py --check-env
+uv run python -B src/artificial_nights/data/extract.py --check-env
 
 # 同步个人干员箱缓存 + 提取指定关卡（含普通与突袭 #f#）至 temp/homework/<关卡名称>/
-uv run python -B src/artificial_nights/extract_data.py --box --stage 6-5
+uv run python -B src/artificial_nights/data/extract.py --box --stage 6-5
 
 # 查看指定干员在当前练度下的详细技能数值与黑板参数
-uv run python -B src/artificial_nights/extract_data.py --core-bb 圣聆初雪 斩业星熊
+uv run python -B src/artificial_nights/data/extract.py --core-bb 圣聆初雪 斩业星熊
 
 # 分析关卡波次时间轴、高流量咽喉与远程敌人安全位
 uv run python -B src/artificial_nights/analyze_stage.py temp/homework/6-5
@@ -143,10 +143,10 @@ ArtificialNights/
 
 - **作业站优先 + 本地生成兜底**：优先通过 `prts_plus.py` 在 MAA 作业站（`prts.maa.plus`）按个人干员箱检索可用作业，并与本地生成作业执行同一套静态合规校验与本地仿真测试（未通过本地仿真时如实提示可能因模拟器未覆盖并建议先尝试）；网络不可用、无匹配作业或用户指定生成时无缝回退本地四步闭环生成。
 - **真实游戏数据驱动**：直接读取解包 `gamedata`（`excel/` 与 `levels/`）及个人干员箱导出，精确计算属性插值、潜能加成、天赋、攻击范围与技能黑板数值，不凭记忆臆测新/异格干员机制。
-- **任意数据源兼容**：根目录直接面向 `gamedata`（包含 `excel/` 与 `levels/`），兼容 `Kengxxiao/ArknightsGameData`、`ArknightsAssets/ArknightsGamedata` 及其他解包或精简检出源；关卡名解析模块 `stage_resolver.py` 同时支持本地 `stage_table.json`（默认）与作业站 `/arknights/level`。
+- **任意数据源兼容**：根目录直接面向 `gamedata`（包含 `excel/` 与 `levels/`），兼容 `Kengxxiao/ArknightsGameData`、`ArknightsAssets/ArknightsGamedata` 及其他解包或精简检出源；关卡名解析模块 `data/stage_resolver.py` 同时支持本地 `stage_table.json`（默认）与作业站 `/arknights/level`。
 - **完整自动化工具链（位于 `src/artificial_nights/`，核心离线四步零第三方依赖）**：
-  0. `prts_plus.py` & `stage_resolver.py`：关卡名统一解析、MAA 作业站按干员箱检索与完整作业下载。
-  1. `extract_data.py`：环境自检、干员箱增量解析（`sha256` 校验）、普通/突袭关卡与预置装置提取。
+  0. `prts_plus.py` & `data/stage_resolver.py`：关卡名统一解析、MAA 作业站按干员箱检索与完整作业下载。
+  1. `data/`（`__init__.py`、`stage.py`、`stage_resolver.py`、`extract.py`）：关卡临时目录与动态元数据规范、关卡名统一解析、环境自检、干员箱增量解析（`sha256` 校验）、普通/突袭关卡与预置装置提取。
   2. `analyze_stage.py`：波次精确时间轴、高流量地面咽喉统计、远程敌人欧氏射程安全位分析。
   3. `simulator/`（`__init__.py`、`core.py`、`talent.py`、`skill.py`、`profession.py`、`damage.py`、`faction.py`、`util.py`、`hook.py`、`operator/`）：全干员数据驱动离散时间战斗仿真引擎（直接解析游戏解包天赋/技能黑板与子职业特性，配合按干员拆分的增量行为钩子）与严格 MAA `SkillDaemon` 盲开执行器。
   4. `validate_homework.py`：MAA 作业静态合规校验（JSON 语法、拥有状态、技能解锁、`AUTO` 技能 `skill_usage` 避坑、普通/突袭双部署上限与地块匹配）。

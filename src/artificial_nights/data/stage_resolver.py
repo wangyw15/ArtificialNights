@@ -28,8 +28,10 @@ DEFAULT_PRTS_PLUS_BASE_URL = "https://prts.maa.plus"
 DEFAULT_TIMEOUT = 15.0
 DEFAULT_USER_AGENT = "ArtificialNights/0.1 (https://github.com/MaaAssistantArknights)"
 
-WORKSPACE = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG_PATH = WORKSPACE / "user" / "config.json"
+try:
+    from artificial_nights.paths import DEFAULT_CONFIG_PATH
+except ImportError:
+    from paths import DEFAULT_CONFIG_PATH
 
 _DIFFICULTY_TAG_RE = re.compile(r"[（(](标准|磨难|剧情|突袭|险地|普通)[）)]\s*$")
 _PUNCT_RE = re.compile(r'[\s\-—–_·・,，。！？!?“”"\'‘’《》【】\[\]()（）:：;；]+')

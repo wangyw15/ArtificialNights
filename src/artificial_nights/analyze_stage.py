@@ -16,7 +16,7 @@ import os
 from collections import Counter, deque
 
 try:
-    from artificial_nights.stage_data import (
+    from artificial_nights.data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
         discover_stage_meta,
@@ -25,7 +25,7 @@ try:
         rotate_range_grids,
     )
 except ImportError:
-    from stage_data import (
+    from data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
         discover_stage_meta,

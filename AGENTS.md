@@ -19,7 +19,7 @@
 
 ### 第 1 步：检查个人配置与干员箱
 
-虚拟环境就绪后，每次开始新对话或处理任何关卡请求前，**先在沙箱内运行** `uv run python -B src/artificial_nights/extract_data.py --check-env`（使用其他虚拟环境时替换为对应虚拟环境中的 `python -B src/artificial_nights/extract_data.py --check-env`）检查个人环境是否就绪：
+虚拟环境就绪后，每次开始新对话或处理任何关卡请求前，**先在沙箱内运行** `uv run python -B src/artificial_nights/data/extract.py --check-env`（使用其他虚拟环境时替换为对应虚拟环境中的 `python -B src/artificial_nights/data/extract.py --check-env`）检查个人环境是否就绪：
 
 - **若返回退出码 `1`（缺少个人配置或干员箱）**：**不要猜测干员练度或凭记忆硬打**，立即按以下清晰步骤引导用户完成首次配置（完整说明亦见 `README.md`），并暂停等待用户完成或提供路径：
   1. **确认 Python 虚拟环境与依赖就绪**：按上方“第 0 步”优先通过 `uv sync`（无 `uv` 则依次回退至其他环境管理器或 `python -m venv .venv`，按 `pyproject.toml` 安装依赖）完成环境创建。
@@ -31,8 +31,8 @@
   3. **导出个人干员箱（`user/Arknights_OperBox_Export.json`）**：
      - 提示用户打开 **MAA → 小工具 → 干员识别 → 导出到 JSON**，并将导出的 `Arknights_OperBox_Export.json` 保存到 `user/Arknights_OperBox_Export.json`。
   4. **完成初始化与校验**：
-     - 以上各项就绪后，运行 `uv run python -B src/artificial_nights/extract_data.py --box` 生成 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（若读取外部游戏数据目录需要跳过沙箱，仅该单次只读提取命令在沙箱外执行）。
-- **若返回退出码 `2`（配置与干员箱均已存在，仅解析缓存缺失或过期）**：直接运行 `uv run python -B src/artificial_nights/extract_data.py --box` 同步缓存后继续任务。
+     - 以上各项就绪后，运行 `uv run python -B src/artificial_nights/data/extract.py --box` 生成 `user/owned_operators_full.json` 与 `user/owned_operators_summary.txt`（若读取外部游戏数据目录需要跳过沙箱，仅该单次只读提取命令在沙箱外执行）。
+- **若返回退出码 `2`（配置与干员箱均已存在，仅解析缓存缺失或过期）**：直接运行 `uv run python -B src/artificial_nights/data/extract.py --box` 同步缓存后继续任务。
 - **若返回退出码 `0`（全部就绪）**：直接进入标准工作流。
 
 # 明日方舟数据
@@ -67,7 +67,7 @@
 - **读取注意**：
   - `user/Arknights_OperBox_Export.json` 包含 **UTF-8 BOM**，Python 读取必须使用 `encoding="utf-8-sig"`。
   - 导出文件包含 `id`、`name`、`elite`、`level`、`own`、`potential`、`rarity`，**不含技能等级与模组信息**；设计攻略时须同时按技能 7 级和保守 4 级校核，不依赖专三或模组。
-  - 每次新对话先检查 `user/Arknights_OperBox_Export.json` 修改时间/校验值（`user/owned_operators_full.json` 含 `source_meta` 记录 sha256），若已更新须运行 `uv run python -B src/artificial_nights/extract_data.py --box` 重建 `user/` 下缓存。
+  - 每次新对话先检查 `user/Arknights_OperBox_Export.json` 修改时间/校验值（`user/owned_operators_full.json` 含 `source_meta` 记录 sha256），若已更新须运行 `uv run python -B src/artificial_nights/data/extract.py --box` 重建 `user/` 下缓存。
 
 # MAA 作业示例与格式规范
 
@@ -129,11 +129,14 @@ ArtificialNights/
 │   └── homework_minimal.json       # MAA 作业标准 JSON 最小合法骨架
 ├── src/
 │   └── artificial_nights/          # [只读/不可变] 核心 Python 包、作业站检索与四步工具链
-│       ├── __init__.py             # 包初始化文件
-│       ├── stage_data.py           # 通用 temp/homework/<关卡> 目录规范、动态预置装置/元数据与 runes 解析
-│       ├── stage_resolver.py       # 通用关卡名称解析（支持 local / prts_plus 双数据源，默认 local）
+│       ├── __init__.py             # 根包入口（导出共享路径常量）
+│       ├── paths.py                # 跨模块共用的工作区根目录与默认目录/文件路径常量（WORKSPACE、USER_DIR 等）
+│       ├── data/                   # Step 1：关卡数据规范、名称解析与提取工具子包（__init__.py 统一导出对外入口）
+│       │   ├── __init__.py         # 对外公开入口（stage / stage_resolver 与按需延迟导出的 extract 接口）
+│       │   ├── extract.py          # Step 1：环境自检、干员箱与关卡数据提取
+│       │   ├── stage.py            # 通用 temp/homework/<关卡> 目录规范、动态预置装置/元数据与 runes 解析
+│       │   └── stage_resolver.py   # 通用关卡名称解析（支持 local / prts_plus 双数据源，默认 local）
 │       ├── prts_plus.py            # Step 0：MAA 作业站（prts.maa.plus）检索与作业下载
-│       ├── extract_data.py         # Step 1：环境自检、干员箱与关卡数据提取
 │       ├── analyze_stage.py        # Step 2：波次时间轴、咽喉与远程安全位分析
 │       ├── simulator/              # Step 3：战斗仿真引擎子包（__init__.py 统一导出对外入口）
 │       │   ├── __init__.py         # 对外公开入口（StageContext、run_sim、run_stress_matrix、OperatorHook 等）
@@ -168,10 +171,13 @@ ArtificialNights/
   - `doc/README.md`：知识库总目录索引（按需定位下方章节文件）
   - `doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro/README.md`、`special_mechanics/README.md`、`professions/README.md`、`operators/README.md` 及各自子文件）
   - `doc/maa/`：MAA 作业与运行期机制章节（`coordinates_and_box.md`、`homework_spec.md`、`runtime_pitfalls.md`、`stress_testing.md`）
-  - `src/artificial_nights/stage_data.py`：统一 `temp/homework/<关卡名称>/` 固定文件名路径规范、`meta.json` 预置装置/特殊地块动态加载、`runes` 难度掩码与禁格解析、干员阵营判定的共用底层模块
-  - `src/artificial_nights/stage_resolver.py`：通用关卡名称解析模块（支持 `source="local"` 本地 `stage_table.json` 与 `source="prts_plus"` 线上关卡列表，默认 `"local"`）
+  - `src/artificial_nights/paths.py`（并由 `src/artificial_nights/__init__.py` 统一导出）：跨模块共用的工作区根目录（`WORKSPACE`）及默认目录/文件路径常量（`USER_DIR`、`HOMEWORK_DIR`、`TEMP_DIR`、`TEMP_HOMEWORK_DIR`、`TEMP_MISC_DIR`、`DEFAULT_CONFIG_PATH`、`DEFAULT_BOX_PATH`、`DEFAULT_OPS_FULL_PATH`、`DEFAULT_OPS_SUMMARY_PATH`）
+  - `src/artificial_nights/data/`（Step 1 关卡数据、名称解析与提取工具子包）：
+    - `__init__.py`：统一导出 `stage` 与 `stage_resolver` 公开符号，并按需延迟导出 `extract` 接口，外部文件统一从 `artificial_nights.data` 导入
+    - `stage.py`：统一 `temp/homework/<关卡名称>/` 固定文件名路径规范、`meta.json` 预置装置/特殊地块动态加载、`runes` 难度掩码与禁格解析、干员阵营判定的共用底层模块
+    - `stage_resolver.py`：通用关卡名称解析模块（支持 `source="local"` 本地 `stage_table.json` 与 `source="prts_plus"` 线上关卡列表，默认 `"local"`）
+    - `extract.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`；`--stage` 以固定文件名落盘至 `temp/homework/<关卡名称>/{level.json,enemies.json,meta.json,summary.md}`）
   - `src/artificial_nights/prts_plus.py`：Step 0 MAA 作业站（`prts.maa.plus`）检索与下载器（默认使用 `stage_source="prts_plus"`，支持 `--owned-only` 按个人干员箱筛选与 `--download` 拉取含 `actions` 的完整作业，默认归类落盘至 `temp/homework/<关卡名称>/prts_plus/`）
-  - `src/artificial_nights/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`；`--stage` 以固定文件名落盘至 `temp/homework/<关卡名称>/{level.json,enemies.json,meta.json,summary.md}`）
   - `src/artificial_nights/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器（支持直接传入 `temp/homework/<关卡名称>` 或 `level.json` 自动发现 `enemies.json` 与 `meta.json`）
   - `src/artificial_nights/simulator/`（Step 3 战斗仿真引擎子包，不再维护全局互斥的 `SPECIALIZED_OPS`，所有干员均直接消费游戏解包数据）：
     - `util.py`：干员数据驱动通用基础工具（黑板查询 `bb_lookup` 与攻击范围延伸 `extend_range_grids`）
@@ -211,7 +217,7 @@ ArtificialNights/
    - 作业站未找到与当前干员箱、目标难度、`requirements` 练度门槛或附加要求匹配的可用作业。
 
 ### Step 1：提取关卡与全量干员真实数据
-1. 运行 `uv run python -B src/artificial_nights/extract_data.py --box --stage <关卡code或名称>`（自动读取 `user/config.json` 中的 `arknights_gamedata_dir`），一次性导出：
+1. 运行 `uv run python -B src/artificial_nights/data/extract.py --box --stage <关卡code或名称>`（自动读取 `user/config.json` 中的 `arknights_gamedata_dir`），一次性导出：
    - 目标关卡（普通 + 突袭 `#f#`）完整 JSON（`level.json` / 可选 `level_cm.json`）、所有敌人完整属性（`enemies.json`，含 `hpRecoveryPerSec`、`talentBlackboard`、`overwrittenData`、`damageType`、`rangeRadius`）、预置装置与特殊地块结构化元数据（`meta.json`）以及 Markdown 格式关卡摘要（`summary.md`，含 MAA 坐标 ASCII 地图、地块、已翻转路线与波次），以固定文件名落盘至 `temp/homework/<关卡名称>/`。
    - 若 `user/Arknights_OperBox_Export.json` 有更新或缓存版本升级，自动重建 `user/owned_operators_full.json`（含干员阵营 `factions` 与 `game_const.subProfessionDamageTypePairs`）与 `user/owned_operators_summary.txt`（无变更则自动跳过并复用缓存）。
 2. 若读取外部游戏数据目录需要跳过沙箱，只将**单次只读提取命令**在沙箱外运行；后续全部时间轴分析、战斗模拟、作业校验均读取 `user/`、`doc/`、`template/`、`src/` 与 `temp/` 文件在沙箱内完成。

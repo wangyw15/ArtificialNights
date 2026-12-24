@@ -21,7 +21,7 @@ import os
 from collections import deque
 
 try:
-    from artificial_nights.stage_data import (
+    from artificial_nights.data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
         discover_stage_meta,
@@ -32,8 +32,9 @@ try:
         rotate_range_grids,
         rune_matches_difficulty,
     )
+    from artificial_nights.paths import DEFAULT_OPS_FULL_PATH
 except ImportError:
-    from stage_data import (
+    from data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
         discover_stage_meta,
@@ -44,6 +45,7 @@ except ImportError:
         rotate_range_grids,
         rune_matches_difficulty,
     )
+    from paths import DEFAULT_OPS_FULL_PATH
 
 from .damage import (
     arts_damage,
@@ -70,8 +72,7 @@ from .util import (
     extend_range_grids,
 )
 
-WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-DEFAULT_OPS_DB = os.path.join(WORKSPACE, "user", "owned_operators_full.json")
+DEFAULT_OPS_DB = DEFAULT_OPS_FULL_PATH
 
 # 兼容旧版 v1 干员缓存的兜底导出符号
 RHODES_ISLAND_OPS = _LEGACY_RHODES_ISLAND_OPS
@@ -82,7 +83,7 @@ def load_ops_db_with_const(path=DEFAULT_OPS_DB):
     if not os.path.exists(path):
         raise FileNotFoundError(
             f"未找到个人干员解析缓存 {path}。首次使用请先运行 "
-            "`uv run python -B src/artificial_nights/extract_data.py --check-env` 按引导配置环境并执行 `--box`。"
+            "`uv run python -B src/artificial_nights/data/extract.py --check-env` 按引导配置环境并执行 `--box`。"
         )
     with open(path, encoding="utf-8") as f:
         data = json.load(f)

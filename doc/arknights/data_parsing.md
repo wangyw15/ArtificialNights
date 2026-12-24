@@ -2,7 +2,7 @@
 
 > 返回目录：[明日方舟本体机制知识库](./README.md) | [知识库总目录](../README.md)
 
-`arknights_gamedata_dir` 在个人配置 `user/config.json` 中指定，直接指向包含 `excel/` 与 `levels/` 的 `gamedata` 根目录（模板见 `template/config.example.json`，首次配置见根目录 `README.md` 或运行 `uv run python -B src/artificial_nights/extract_data.py --check-env`）。支持任意来源的国服解包数据（如 `Kengxxiao/ArknightsGameData` 的 `zh_CN/gamedata`、`ArknightsAssets/ArknightsGamedata` 的 `cn/gamedata` 等）。
+`arknights_gamedata_dir` 在个人配置 `user/config.json` 中指定，直接指向包含 `excel/` 与 `levels/` 的 `gamedata` 根目录（模板见 `template/config.example.json`，首次配置见根目录 `README.md` 或运行 `uv run python -B src/artificial_nights/data/extract.py --check-env`）。支持任意来源的国服解包数据（如 `Kengxxiao/ArknightsGameData` 的 `zh_CN/gamedata`、`ArknightsAssets/ArknightsGamedata` 的 `cn/gamedata` 等）。
 
 ## 1. 关卡与突袭定位
 - `excel/stage_table.json`：`stages[stageId]` 含 `code`（如 `"6-5"`）、`name`（如 `"灰石剧场"`）、`difficulty`（`NORMAL` / `FOUR_STAR`）、`levelId`、`hardStagedId`、`stageType`（主线/活动/`CAMPAIGN`）。

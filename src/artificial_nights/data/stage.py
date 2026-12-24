@@ -27,10 +27,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-WORKSPACE = Path(__file__).resolve().parents[2]
-TEMP_DIR = WORKSPACE / "temp"
-TEMP_HOMEWORK_DIR = TEMP_DIR / "homework"
-TEMP_MISC_DIR = TEMP_DIR / "misc"
+try:
+    from artificial_nights.paths import TEMP_DIR, WORKSPACE
+except ImportError:
+    from paths import TEMP_DIR, WORKSPACE
 
 STAGE_LEVEL_FILENAME = "level.json"
 STAGE_CM_LEVEL_FILENAME = "level_cm.json"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 MAA 作业站（prts.maa.plus）自动检索与作业获取模块：
-  1. 复用 stage_resolver 将关卡代号（如 6-5、GT-3、MT-9、15-17）、关卡中文名（如 灰石剧场、解决谁？、意外之旅）
+  1. 复用 data.stage_resolver 将关卡代号（如 6-5、GT-3、MT-9、15-17）、关卡中文名（如 灰石剧场、解决谁？、意外之旅）
      或标准 stage_id（如 main_06-05、a001_03）解析为规范关卡信息（本模块默认使用 prts_plus 线上数据源，
      亦可通过 stage_source="local" / --stage-source local 切换为本地 stage_table.json）；
   2. 调用 /copilot/query 按热度/浏览量/最新排序检索对应关卡的 MAA 作业列表，支持干员包含/排除、
@@ -23,9 +23,7 @@ from typing import Any
 import httpx2
 
 try:
-    from artificial_nights.stage_data import TEMP_MISC_DIR, stage_subdir
-    from artificial_nights.stage_resolver import (
-        DEFAULT_CONFIG_PATH,
+    from artificial_nights.data import (
         DEFAULT_PRTS_PLUS_BASE_URL,
         DEFAULT_TIMEOUT,
         DEFAULT_USER_AGENT,
@@ -36,11 +34,15 @@ try:
         load_prts_plus_stages,
         match_stages,
         resolve_stages,
+        stage_subdir,
+    )
+    from artificial_nights.paths import (
+        DEFAULT_BOX_PATH,
+        DEFAULT_CONFIG_PATH,
+        TEMP_MISC_DIR,
     )
 except ImportError:
-    from stage_data import TEMP_MISC_DIR, stage_subdir
-    from stage_resolver import (
-        DEFAULT_CONFIG_PATH,
+    from data import (
         DEFAULT_PRTS_PLUS_BASE_URL,
         DEFAULT_TIMEOUT,
         DEFAULT_USER_AGENT,
@@ -51,13 +53,17 @@ except ImportError:
         load_prts_plus_stages,
         match_stages,
         resolve_stages,
+        stage_subdir,
+    )
+    from paths import (
+        DEFAULT_BOX_PATH,
+        DEFAULT_CONFIG_PATH,
+        TEMP_MISC_DIR,
     )
 
 DEFAULT_BASE_URL = DEFAULT_PRTS_PLUS_BASE_URL
 DEFAULT_STAGE_SOURCE: StageSource = "prts_plus"
 
-WORKSPACE = Path(__file__).resolve().parents[2]
-DEFAULT_BOX_PATH = WORKSPACE / "user" / "Arknights_OperBox_Export.json"
 DEFAULT_OUT_DIR = TEMP_MISC_DIR / "prts_plus"
 
 VALID_ORDER_BY = ("hot", "views", "id")
@@ -640,7 +646,7 @@ class PrtsPlusClient:
                     for lv in matches
                     if lv.stage_id.lower() == stage_id.strip().lower()
                 ]
-            except (StageNotFoundError, FileNotFoundError):
+            except StageNotFoundError, FileNotFoundError:
                 matches = []
             level = (
                 matches[0]

@@ -4,9 +4,9 @@
 from typing import Any
 
 try:
-    from artificial_nights.stage_data import op_has_faction
+    from artificial_nights.data import op_has_faction
 except ImportError:
-    from stage_data import op_has_faction
+    from data import op_has_faction
 
 # 仅在旧版 v1 干员缓存缺少 factions/nationId 字段时的兜底名单；新版缓存优先通过 op_has_faction 动态判定
 _LEGACY_RHODES_ISLAND_OPS = {

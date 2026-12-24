@@ -18,47 +18,71 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
+
+if not __package__:
+    _src_dir = str(Path(__file__).resolve().parents[2])
+    if _src_dir not in sys.path:
+        sys.path.insert(0, _src_dir)
 
 try:
-    from artificial_nights.stage_data import (
+    from artificial_nights.paths import (
+        DEFAULT_BOX_PATH,
+        DEFAULT_CONFIG_PATH,
+        DEFAULT_OPS_FULL_PATH,
+        DEFAULT_OPS_SUMMARY_PATH,
+        TEMP_DIR,
+        TEMP_MISC_DIR,
+        USER_DIR,
+        WORKSPACE,
+    )
+except ImportError:
+    from paths import (
+        DEFAULT_BOX_PATH,
+        DEFAULT_CONFIG_PATH,
+        DEFAULT_OPS_FULL_PATH,
+        DEFAULT_OPS_SUMMARY_PATH,
+        TEMP_DIR,
+        TEMP_MISC_DIR,
+        USER_DIR,
+        WORKSPACE,
+    )
+
+if __package__:
+    from .stage import (
         STAGE_CM_LEVEL_FILENAME,
         STAGE_ENEMIES_FILENAME,
         STAGE_LEVEL_FILENAME,
         STAGE_META_FILENAME,
         STAGE_SUMMARY_FILENAME,
-        TEMP_MISC_DIR,
         ensure_stage_dir,
         format_rel_path,
         sanitize_stage_dir_name,
     )
-    from artificial_nights.stage_resolver import (
+    from .stage_resolver import (
         VALID_STAGE_SOURCES,
         StageNotFoundError,
         resolve_stages,
     )
-except ImportError:
-    from stage_data import (
+else:
+    from artificial_nights.data.stage import (
         STAGE_CM_LEVEL_FILENAME,
         STAGE_ENEMIES_FILENAME,
         STAGE_LEVEL_FILENAME,
         STAGE_META_FILENAME,
         STAGE_SUMMARY_FILENAME,
-        TEMP_MISC_DIR,
         ensure_stage_dir,
         format_rel_path,
         sanitize_stage_dir_name,
     )
-    from stage_resolver import (
+    from artificial_nights.data.stage_resolver import (
         VALID_STAGE_SOURCES,
         StageNotFoundError,
         resolve_stages,
     )
 
-WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-USER_DIR = os.path.join(WORKSPACE, "user")
-TEMP_DIR = os.path.join(WORKSPACE, "temp")
-DEFAULT_CONFIG = os.path.join(USER_DIR, "config.json")
-DEFAULT_BOX = os.path.join(USER_DIR, "Arknights_OperBox_Export.json")
+DEFAULT_CONFIG = DEFAULT_CONFIG_PATH
+DEFAULT_BOX = DEFAULT_BOX_PATH
 BOX_CACHE_SCHEMA_VERSION = 2
 
 
@@ -90,7 +114,7 @@ def format_box_guide(box_path=DEFAULT_BOX):
         "【首次使用引导 - 导出个人干员箱】\n"
         "  1. 打开 MAA -> 小工具 -> 干员识别 -> 导出到 JSON。\n"
         f"  2. 将导出的 Arknights_OperBox_Export.json 放到 {rel_box}。\n"
-        "  3. 运行 uv run python -B src/artificial_nights/extract_data.py --box 生成个人干员解析缓存。"
+        "  3. 运行 uv run python -B src/artificial_nights/data/extract.py --box 生成个人干员解析缓存。"
     )
 
 
@@ -226,7 +250,7 @@ def check_environment(
             setup_missing.append("box")
 
     # 3. Check derived box cache
-    cache_path = os.path.join(USER_DIR, "owned_operators_full.json")
+    cache_path = DEFAULT_OPS_FULL_PATH
     rel_cache = os.path.relpath(cache_path, WORKSPACE)
     if box_ok:
         if is_box_cache_fresh(box_path):
@@ -250,14 +274,14 @@ def check_environment(
             print(format_box_guide(box_path))
         print("\n配置完成后请运行：")
         print(
-            "  uv run python -B src/artificial_nights/extract_data.py --check-env --verify-gamedata"
+            "  uv run python -B src/artificial_nights/data/extract.py --check-env --verify-gamedata"
         )
-        print("  uv run python -B src/artificial_nights/extract_data.py --box")
+        print("  uv run python -B src/artificial_nights/data/extract.py --box")
         return 1
 
     if need_sync:
         print("\n下一步：请运行以下命令生成/同步个人干员解析缓存：")
-        print("  uv run python -B src/artificial_nights/extract_data.py --box")
+        print("  uv run python -B src/artificial_nights/data/extract.py --box")
         return 2
 
     print("\n[READY] 环境全部就绪，可以直接开始关卡数据提取与攻略制作。")
@@ -382,7 +406,7 @@ def file_sha256(path):
 
 
 def is_box_cache_fresh(box_path):
-    cache_path = os.path.join(USER_DIR, "owned_operators_full.json")
+    cache_path = DEFAULT_OPS_FULL_PATH
     if not os.path.exists(cache_path) or not os.path.exists(box_path):
         return False
     try:
@@ -789,8 +813,8 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
         "operators": full_ops,
         "tokens": tokens_out,
     }
-    full_path = os.path.join(USER_DIR, "owned_operators_full.json")
-    sum_path = os.path.join(USER_DIR, "owned_operators_summary.txt")
+    full_path = DEFAULT_OPS_FULL_PATH
+    sum_path = DEFAULT_OPS_SUMMARY_PATH
     with open(full_path, "w", encoding="utf-8") as f:
         json.dump(out_obj, f, ensure_ascii=False, indent=2)
     with open(sum_path, "w", encoding="utf-8") as f:
@@ -1495,11 +1519,11 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
 
 
 def dump_core_bb(names):
-    cache_path = os.path.join(USER_DIR, "owned_operators_full.json")
+    cache_path = DEFAULT_OPS_FULL_PATH
     if not os.path.exists(cache_path):
         sys.exit(
             f"[core-bb] 未找到干员解析缓存: {cache_path}\n"
-            "请先运行 uv run python -B src/artificial_nights/extract_data.py --check-env 检查环境并执行 --box 生成缓存。"
+            "请先运行 uv run python -B src/artificial_nights/data/extract.py --check-env 检查环境并执行 --box 生成缓存。"
         )
     with open(cache_path, encoding="utf-8") as f:
         ops = {o["name"]: o for o in json.load(f)["operators"]}

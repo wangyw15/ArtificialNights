@@ -21,7 +21,7 @@ import os
 import sys
 
 try:
-    from artificial_nights.stage_data import (
+    from artificial_nights.data import (
         STAGE_META_FILENAME,
         discover_stage_dir_assets,
         discover_stage_enemies,
@@ -32,9 +32,14 @@ try:
         resolve_stage_token_cards,
         resolve_stage_token_insts,
         stage_homework_dir,
+    )
+    from artificial_nights.paths import (
+        DEFAULT_BOX_PATH,
+        DEFAULT_OPS_FULL_PATH,
+        HOMEWORK_DIR,
     )
 except ImportError:
-    from stage_data import (
+    from data import (
         STAGE_META_FILENAME,
         discover_stage_dir_assets,
         discover_stage_enemies,
@@ -46,11 +51,14 @@ except ImportError:
         resolve_stage_token_insts,
         stage_homework_dir,
     )
+    from paths import (
+        DEFAULT_BOX_PATH,
+        DEFAULT_OPS_FULL_PATH,
+        HOMEWORK_DIR,
+    )
 
-WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-USER_DIR = os.path.join(WORKSPACE, "user")
-DEFAULT_BOX = os.path.join(USER_DIR, "Arknights_OperBox_Export.json")
-DEFAULT_OPS_FULL = os.path.join(USER_DIR, "owned_operators_full.json")
+DEFAULT_BOX = DEFAULT_BOX_PATH
+DEFAULT_OPS_FULL = DEFAULT_OPS_FULL_PATH
 
 VALID_ACTION_TYPES = {
     "Deploy",
@@ -268,7 +276,7 @@ def validate_one(
         odata = ops_full.get(nm)
         if not odata:
             errors.append(
-                f"Oper missing from user/owned_operators_full.json (run extract_data.py --box): {nm}"
+                f"Oper missing from user/owned_operators_full.json (run data/extract.py --box): {nm}"
             )
             continue
         sk_list = [s for s in odata["skills"] if s["index"] == sk_i]
@@ -437,7 +445,7 @@ def validate_one(
 
             if not is_stage_token and nm not in oper_names and nm not in group_names:
                 hint = (
-                    " (stage has tokenCards without meta.json; re-run extract_data.py --stage)"
+                    " (stage has tokenCards without meta.json; re-run data/extract.py --stage)"
                     if has_unresolved_token_cards
                     else ""
                 )
@@ -613,12 +621,12 @@ def main():
         sys.exit(
             f"[setup] 未找到个人干员箱: {args.box}\n"
             "请打开 MAA -> 小工具 -> 干员识别 -> 导出到 JSON，保存到 user/Arknights_OperBox_Export.json，"
-            "然后运行 uv run python -B src/artificial_nights/extract_data.py --check-env 检查环境。"
+            "然后运行 uv run python -B src/artificial_nights/data/extract.py --check-env 检查环境。"
         )
     if not os.path.exists(args.ops_full):
         sys.exit(
             f"[setup] 未找到干员解析缓存: {args.ops_full}\n"
-            "请先运行 uv run python -B src/artificial_nights/extract_data.py --box 生成缓存（首次使用可先运行 --check-env）。"
+            "请先运行 uv run python -B src/artificial_nights/data/extract.py --box 生成缓存（首次使用可先运行 --check-env）。"
         )
 
     with open(args.box, encoding="utf-8-sig") as f:
@@ -627,7 +635,7 @@ def main():
         ops_full = {o["name"]: o for o in json.load(f)["operators"]}
 
     if not args.target:
-        files = sorted(glob.glob(os.path.join(WORKSPACE, "homework", "*.json")))
+        files = sorted(glob.glob(os.path.join(HOMEWORK_DIR, "*.json")))
     elif os.path.isdir(args.target):
         files = sorted(glob.glob(os.path.join(args.target, "*.json")))
     else:
