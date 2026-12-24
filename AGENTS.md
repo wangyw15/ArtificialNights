@@ -135,8 +135,17 @@ ArtificialNights/
 │       ├── prts_plus.py            # Step 0：MAA 作业站（prts.maa.plus）检索与作业下载
 │       ├── extract_data.py         # Step 1：环境自检、干员箱与关卡数据提取
 │       ├── analyze_stage.py        # Step 2：波次时间轴、咽喉与远程安全位分析
-│       ├── operator_engine.py      # Step 3 底层：全干员数据驱动天赋/技能画像解析与增量行为钩子注册表
-│       ├── sim_core.py             # Step 3：离散时间战斗仿真与 SkillDaemon 压测引擎
+│       ├── simulator/              # Step 3：战斗仿真引擎子包（__init__.py 统一导出对外入口）
+│       │   ├── __init__.py         # 对外公开入口（StageContext、run_sim、run_stress_matrix、OperatorHook 等）
+│       │   ├── core.py             # Step 3：离散时间战斗仿真与 SkillDaemon 压测引擎核心
+│       │   ├── damage.py           # 物理/法术伤害与敌方有效法抗计算工具
+│       │   ├── faction.py          # 干员阵营/势力判定工具（罗德岛/拉特兰等）
+│       │   ├── hook.py             # 干员增量行为钩子基类与静态注册/查询方法（OperatorHook.get / register）
+│       │   ├── operator/           # 按干员拆分的增量行为钩子实现（__init__.py 统一导入）
+│       │   ├── profession.py       # 干员职业/子职业映射与文本提取
+│       │   ├── skill.py            # 全干员数据驱动技能画像解析
+│       │   ├── talent.py           # 全干员数据驱动天赋画像与黑板解析
+│       │   └── util.py             # 干员数据驱动通用基础工具（黑板查询与攻击范围延伸）
 │       └── validate_homework.py    # Step 4：MAA 作业静态合规校验
 ├── homework/                       # [本地生成 / 已 gitignore] 已验证通过的 MAA 作业成品
 ├── user/                           # [本地个人 / 已 gitignore] 个人配置、MAA 干员箱导出与解析缓存
@@ -164,8 +173,16 @@ ArtificialNights/
   - `src/artificial_nights/prts_plus.py`：Step 0 MAA 作业站（`prts.maa.plus`）检索与下载器（默认使用 `stage_source="prts_plus"`，支持 `--owned-only` 按个人干员箱筛选与 `--download` 拉取含 `actions` 的完整作业，默认归类落盘至 `temp/homework/<关卡名称>/prts_plus/`）
   - `src/artificial_nights/extract_data.py`：Step 1 通用提取器（`--check-env`、`--box`、`--stage <code|id|name>`、`--core-bb`、`--upgrade`；`--stage` 以固定文件名落盘至 `temp/homework/<关卡名称>/{level.json,enemies.json,meta.json,summary.md}`）
   - `src/artificial_nights/analyze_stage.py`：Step 2 通用波次时间轴、咽喉统计与远程敌人射程安全位分析器（支持直接传入 `temp/homework/<关卡名称>` 或 `level.json` 自动发现 `enemies.json` 与 `meta.json`）
-  - `src/artificial_nights/operator_engine.py`：Step 3 干员数据驱动解析与增量行为钩子模块（直接从游戏数据解析全部干员的天赋/光环/技能黑板/被动/充能/弹药/范围延伸与子职业机制，不再维护全局互斥的 `SPECIALIZED_OPS`；仅为极少数 Unity Prefab 专属状态机干员提供按 `charId` 注册的增量 `OPERATOR_HOOKS`）
-  - `src/artificial_nights/sim_core.py`：Step 3 通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（动态读取 `meta.json` 预置装置、干员阵营、子职业伤害类型与标准突袭 `runes`，全图鉴干员统一走数据驱动引擎并支持 `OPERATOR_HOOKS` / `register_operator_hook` / `tick_hook` 扩展）
+  - `src/artificial_nights/simulator/`（Step 3 战斗仿真引擎子包，不再维护全局互斥的 `SPECIALIZED_OPS`，所有干员均直接消费游戏解包数据）：
+    - `util.py`：干员数据驱动通用基础工具（黑板查询 `bb_lookup` 与攻击范围延伸 `extend_range_grids`）
+    - `profession.py`：职业/子职业映射、兜底法伤分支判定与描述文本职业提取
+    - `talent.py`：天赋黑板查询与数据驱动天赋画像解析（光环、静态面板、坚忍、叠层等）
+    - `skill.py`：数据驱动技能画像解析（技能黑板、被动、充能、弹药、持续/瞬发与治疗模式）
+    - `damage.py`：物理/法术伤害与敌方有效抗性计算工具
+    - `faction.py`：干员阵营/势力判定工具（罗德岛/拉特兰动态识别与旧版缓存兜底）
+    - `hook.py` 与 `operator/`：干员增量行为钩子基类（`OperatorHook.get` / `OperatorHook.register`）与按干员拆分的专属钩子实现（`operator/__init__.py` 统一导入）
+    - `__init__.py`：统一导出外部脚本与工具常用的公开接口（`StageContext`、`OperatorInstance`、`run_sim`、`run_stress_matrix`、`load_ops_db`、`OperatorHook`、伤害/势力/画像解析函数等），外部文件统一从 `artificial_nights.simulator` 导入
+    - `core.py`：通用离散时间战斗仿真引擎与严格 MAA `SkillDaemon` 压测库（动态读取 `meta.json` 预置装置、干员阵营、子职业伤害类型与标准突袭 `runes`，支持 `OperatorHook.register` / `tick_hook` 扩展）
   - `src/artificial_nights/validate_homework.py`：Step 4 通用 MAA 作业静态合规校验器（支持 `--stage-dir temp/homework/<关卡名称>`、`--auto-stage` 与单文件/批量校验 `homework/`，动态读取 `meta.json` 识别全部预置装置）
   - 环境配置位于根目录 `pyproject.toml`、`.python-version` 与 `uv.lock`；推荐使用 `uv run python -B src/artificial_nights/...` 运行（加 `-B` 避免在 `src/artificial_nights/` 生成 `__pycache__`；四步离线工具链仅依赖标准库，未安装 `uv` 时亦可直接 `python -B ...` 运行）。
 - **`user/`（个人可变数据：本地路径配置、账号干员箱与派生缓存）**：
@@ -184,7 +201,7 @@ ArtificialNights/
 
 ### Step 0：优先在 MAA 作业站（`prts.maa.plus`）搜索可用作业
 1. **默认优先检索作业站**：除非用户明确指定本地生成（例如要求自行排轴、定制配队或禁用在线作业），否则先运行 `uv run python -B src/artificial_nights/prts_plus.py <关卡code或名称> --owned-only`（按需加 `--difficulty 2/3`、`--max-missing 0`、`--strict-req`、`--no-mastery`、`--limit 10`；联网请求仅将该单次只读检索/下载命令在沙箱外执行），检索与当前个人干员箱及 `requirements` 练度要求匹配的现成作业。
-2. **下载与统一规范校验**：若存在与干员箱、目标难度（普通/突袭）及 `requirements` 练度要求匹配的直接可用作业，使用 `--download 1` 拉取完整作业 JSON（含 `actions`，**完整保留原始 `requirements` 字段**），按与本地生成作业**相同的格式规范**落盘至 `homework/<关卡>.json`，并执行本地数据提取（Step 1）+ 静态合规校验（`validate_homework.py`）+ 本地战斗仿真测试（`sim_core.run_stress_matrix`）：
+2. **下载与统一规范校验**：若存在与干员箱、目标难度（普通/突袭）及 `requirements` 练度要求匹配的直接可用作业，使用 `--download 1` 拉取完整作业 JSON（含 `actions`，**完整保留原始 `requirements` 字段**），按与本地生成作业**相同的格式规范**落盘至 `homework/<关卡>.json`，并执行本地数据提取（Step 1）+ 静态合规校验（`validate_homework.py`）+ 本地战斗仿真测试（`simulator.run_stress_matrix`）：
    - **若存在 `requirements` 练度/技能等级/模组门槛**：若精英/等级/潜能明确高于个人干员箱，应优先尝试其他符合练度的候选作业或转本地生成；若仅含干员箱无法核验的技能等级/模组要求，交付时须明确提醒用户核对（或在 MAA 勾选「忽略干员属性要求」）。
    - **若本地模拟测试通过**：直接交付该作业（注明作业站来源 `maa://<id>`、原作者、编队与 `homework/<关卡>.json` 路径），无需重复从零编写。
    - **若本地模拟测试不通过**：保留并交付该下载作业，**明确向用户提示本地模拟测试未通过**，说明未通过的具体表现，并提示**可能是本地模拟工具尚不完善、未覆盖该作业涉及的部分干员机制/专精模组/关卡特殊逻辑，建议用户先在游戏或 MAA 中直接尝试**；同时告知若实机仍无法通过，可继续尝试其他候选作业或转为本地生成。
@@ -209,13 +226,13 @@ ArtificialNights/
 1. 配队策略：
    - **以当前账号干员箱实际高练度干员为优先**，结合关卡敌人抗性/护甲/空中/机制需求自由选人，优先构建**摆完挂机（`SkillDaemon`）**阵型，避免依赖极限卡轴或脆弱手操。
    - 尽量让一套阵型**同时通关普通与突袭（`difficulty: 3`）**（兼顾突袭的部署上限变化或敌方强化）。
-   - `doc/arknights/operators/README.md`（及 `doc/arknights/professions/README.md`）中保留的职业特性、预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `sim_core.py` 通用分支引擎或轻量补充逻辑进行仿真验证）。
-2. 在 `temp/homework/<关卡名称>/scripts/` 中编写单关仿真脚本，导入 `src/artificial_nights/sim_core.py`（可直接 `sim_core.StageContext("temp/homework/<关卡名称>")` 自动加载 `level.json`、`enemies.json` 与 `meta.json`，标准突袭词条 `runes` 默认自动生效，仅按需为全新特殊机制补充 `enemy_modifier` 或 `tick_hook`），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测；难以归类的单关临时文件放入 `temp/homework/<关卡名称>/misc/`。
+   - `doc/arknights/operators/README.md`（及 `doc/arknights/professions/README.md`）中保留的职业特性、预设协同组合与避坑提示可按需参考（若账号中存在更优或更高练度的非预设干员，应直接选用并依靠 `simulator` 通用分支引擎或轻量补充逻辑进行仿真验证）。
+2. 在 `temp/homework/<关卡名称>/scripts/` 中编写单关仿真脚本，从 `artificial_nights.simulator` 导入公开方法（如 `from artificial_nights.simulator import StageContext, run_sim, run_stress_matrix`，可直接 `StageContext("temp/homework/<关卡名称>")` 自动加载 `level.json`、`enemies.json` 与 `meta.json`，标准突袭词条 `runes` 默认自动生效，仅按需为全新特殊机制补充 `enemy_modifier` 或 `tick_hook`），运行离散时间战斗仿真与严格 MAA `SkillDaemon` 压测；难以归类的单关临时文件放入 `temp/homework/<关卡名称>/misc/`。
 3. **四档及延迟压测标准（本地自生成作业强制全过）**：同时仿真 **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（并叠加 `action_lag`、`click_delay` 与等长路径平局分歧），全部达到 **100% 击杀、0 漏怪、0 阵亡** 且不依赖一次性复活/锁血兜底；本地自生成作业若有任何一档失败，必须调整站位、顺序或配队复测直到全过（作业站下载的作业若本地模拟未通过，则按 Step 0 提示可能因模拟工具未覆盖所致并建议用户先尝试）。
 
 ### Step 4：生成与自动化校验 MAA 作业
 1. 参照 `template/homework_minimal.json` 生成 `homework/<关卡>.json`（标准 JSON，无注释）；作业站下载的作业亦保存至 `homework/<关卡>.json` 并复用同一校验流程。
-2. 运行 `uv run python -B src/artificial_nights/validate_homework.py homework/<关卡>.json --stage-dir temp/homework/<关卡名称>`（或显式传入 `--level` / `--cm-level`）执行静态合规校验，并在 `temp/homework/<关卡名称>/scripts/` 中直接解析 `homework/<关卡>.json` 经 `sim_core.run_stress_matrix` 复跑四档压测，确认 0 漏怪 0 阵亡（下载作业未通过本地仿真时按 Step 0 规则如实提示）。
+2. 运行 `uv run python -B src/artificial_nights/validate_homework.py homework/<关卡>.json --stage-dir temp/homework/<关卡名称>`（或显式传入 `--level` / `--cm-level`）执行静态合规校验，并在 `temp/homework/<关卡名称>/scripts/` 中直接解析 `homework/<关卡>.json` 经 `simulator.run_stress_matrix` 复跑四档压测，确认 0 漏怪 0 阵亡（下载作业未通过本地仿真时按 Step 0 规则如实提示）。
 3. 向用户交付清晰攻略（关卡要点、MAA 坐标 ASCII 站位图、编队与技能表、部署顺序；若来自作业站则注明 `maa://<id>` 与原作者及本地仿真状态）及 `homework/<关卡>.json` 文件路径。
 
 # 注意事项

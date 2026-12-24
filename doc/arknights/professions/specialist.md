@@ -3,7 +3,7 @@
 > 返回目录：[职业总目录](./README.md) | [干员总表](../operators/README.md) | [知识库总目录](../../README.md)
 
 ## 职业定位与常见分支
-特种涵盖起飞控场、快速复活、陷阱、伏击、推拉等高度异质化机制，在 `sim_core.py` 中对应 `profession == "SPECIAL"`（近战与高台分支并存）：
+特种涵盖起飞控场、快速复活、陷阱、伏击、推拉等高度异质化机制，在 `simulator` 中对应 `profession == "SPECIAL"`（近战与高台分支并存）：
 
 | 分支名称 | `subProfessionId` | 站位 | 特性与 MAA 关键注意点 |
 | :--- | :---: | :---: | :--- |

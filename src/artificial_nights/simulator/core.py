@@ -4,14 +4,14 @@ Step 3 通用离散时间战斗仿真引擎与严格 MAA SkillDaemon 执行器�
 
 设计目标：
 - 从 user/owned_operators_full.json + temp/homework/<关卡名称>/{level.json,enemies.json,meta.json} 直接加载真实数据。
-- 所有干员统一经由数据驱动引擎（operator_engine.parse_talent_profile / parse_skill_profile）直接消费
+- 所有干员统一经由数据驱动引擎（talent.parse_talent_profile / skill.parse_skill_profile）直接消费
   游戏解包数据（stats、subProfessionId、factions、talents[].blackboard、skills[].blackboard_*、
   rangeGrids、gamedata_const 等），不依赖全局互斥的硬编码干员名单，更换任意干员箱均不会丢失数据。
-- 仅对极少数包含 Unity Prefab 专属状态机的干员通过 OPERATOR_HOOKS（以 canonical charId 注册）提供
+- 仅对极少数包含 Unity Prefab 专属状态机的干员通过 OperatorHook（以 canonical charId 注册）提供
   最小增量行为覆写；其余干员及未覆写技能自动走通用数据驱动引擎。
 - 直接解析标准 MAA 作业 JSON，严格模拟 SkillDaemon 盲开（skill_usage=1 满费即开 + click_delay）
   以及操作延迟（action_lag）与寻路平局分歧（prefer_right）。
-- 支持 enemy_modifier 回调、stat_overrides、tick_hook 与 register_operator_hook 扩展。
+- 支持 enemy_modifier 回调、stat_overrides、tick_hook 与 OperatorHook.register 扩展。
 """
 
 import copy
@@ -21,33 +21,6 @@ import os
 from collections import deque
 
 try:
-    from artificial_nights.operator_engine import (
-        _LEGACY_RHODES_ISLAND_OPS,
-        LEGACY_ARTS_SUBPROFS,
-        arts_dmg,
-        bb_lookup,
-        eff_enemy_res,
-        extend_range_grids,
-        get_operator_hook,
-        is_rhodes_island,
-        op_has_talent_key,
-        op_talent_bb,
-        parse_skill_profile,
-        parse_talent_profile,
-        phys_dmg,
-    )
-    from artificial_nights.operator_engine import (
-        OPERATOR_HOOKS as OPERATOR_HOOKS,
-    )
-    from artificial_nights.operator_engine import (
-        OperatorHook as OperatorHook,
-    )
-    from artificial_nights.operator_engine import (
-        is_laterano as is_laterano,
-    )
-    from artificial_nights.operator_engine import (
-        register_operator_hook as register_operator_hook,
-    )
     from artificial_nights.stage_data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
@@ -60,33 +33,6 @@ try:
         rune_matches_difficulty,
     )
 except ImportError:
-    from operator_engine import (
-        _LEGACY_RHODES_ISLAND_OPS,
-        LEGACY_ARTS_SUBPROFS,
-        arts_dmg,
-        bb_lookup,
-        eff_enemy_res,
-        extend_range_grids,
-        get_operator_hook,
-        is_rhodes_island,
-        op_has_talent_key,
-        op_talent_bb,
-        parse_skill_profile,
-        parse_talent_profile,
-        phys_dmg,
-    )
-    from operator_engine import (
-        OPERATOR_HOOKS as OPERATOR_HOOKS,
-    )
-    from operator_engine import (
-        OperatorHook as OperatorHook,
-    )
-    from operator_engine import (
-        is_laterano as is_laterano,
-    )
-    from operator_engine import (
-        register_operator_hook as register_operator_hook,
-    )
     from stage_data import (
         discover_stage_dir_assets,
         discover_stage_enemies,
@@ -99,7 +45,32 @@ except ImportError:
         rune_matches_difficulty,
     )
 
-WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+from .damage import (
+    arts_damage,
+    effective_enemy_resistance,
+    physical_damage,
+)
+from .faction import (
+    _LEGACY_RHODES_ISLAND_OPS,
+    is_rhodes_island,
+)
+from .faction import (
+    is_laterano as is_laterano,
+)
+from .hook import OperatorHook
+from .profession import LEGACY_ARTS_SUBPROFS
+from .skill import parse_skill_profile
+from .talent import (
+    op_has_talent_key,
+    op_talent_bb,
+    parse_talent_profile,
+)
+from .util import (
+    bb_lookup,
+    extend_range_grids,
+)
+
+WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 DEFAULT_OPS_DB = os.path.join(WORKSPACE, "user", "owned_operators_full.json")
 
 # 兼容旧版 v1 干员缓存的兜底导出符号
@@ -1050,7 +1021,7 @@ class OperatorInstance:
 
         self.talent_profile = parse_talent_profile(self.data)
         self.skill_profile = parse_skill_profile(self.data, skill_idx, skill_lv)
-        self.hook = get_operator_hook(self.data)
+        self.hook = OperatorHook.get(self.char_id)
         self.sim_mode = "data+hook" if self.hook is not None else "data"
 
         st = self.data["stats"]
@@ -1477,9 +1448,9 @@ class OperatorInstance:
             edef *= 0.5
             eres *= 0.5
         dmg = (
-            phys_dmg(raw_dmg, edef)
+            physical_damage(raw_dmg, edef)
             if dmg_type == "PHYSIC"
-            else (arts_dmg(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
+            else (arts_damage(raw_dmg, eres) if dmg_type == "MAGIC" else raw_dmg)
         )
 
         # 通用无条件物理/法术闪避或抵挡天赋（如星熊、12F、杜林，按期望减伤计算）
@@ -1512,7 +1483,7 @@ class OperatorInstance:
         if sp["passive_reflect_scale"] > 0 and attacker is not None:
             is_melee_hit = (not attacker["ranged"]) or (attacker["blocked_by"] == self)
             if is_melee_hit or reflect_ranged:
-                ref_dmg = phys_dmg(
+                ref_dmg = physical_damage(
                     self.eff_atk(ops_alive) * sp["passive_reflect_scale"],
                     attacker["def"],
                 )
@@ -2228,8 +2199,9 @@ def run_sim(
                                                 int(round(e2["y"])),
                                             ) in aoe_rng:
                                                 for _ in range(aoe_hits):
-                                                    d_aoe = arts_dmg(
-                                                        aoe_atk, eff_enemy_res(e2)
+                                                    d_aoe = arts_damage(
+                                                        aoe_atk,
+                                                        effective_enemy_resistance(e2),
                                                     )
                                                     e2["hp"] -= d_aoe
                                                     o.dmg_dealt += d_aoe
@@ -2588,9 +2560,11 @@ def run_sim(
                     sc = sp["atk_scale"] if o.sk_active else 1.0
                     total_d = 0.0
                     for tgt in in_r[:max_t]:
-                        d = arts_dmg(
+                        d = arts_damage(
                             atk_val * sc,
-                            eff_enemy_res(tgt, o.talent_profile["res_pen_fixed"]),
+                            effective_enemy_resistance(
+                                tgt, o.talent_profile["res_pen_fixed"]
+                            ),
                         )
                         tgt["hp"] -= d
                         o.dmg_dealt += d
@@ -2810,9 +2784,11 @@ def run_sim(
                                 <= rad
                             ):
                                 eff_d = max(0.0, e2["def"] - def_pen)
-                                d = phys_dmg(
+                                d = physical_damage(
                                     eff_hit_atk, eff_d
-                                ) + aftershocks * phys_dmg(eff_hit_atk * 0.5, eff_d)
+                                ) + aftershocks * physical_damage(
+                                    eff_hit_atk * 0.5, eff_d
+                                )
                                 e2["hp"] -= d
                                 o.dmg_dealt += d
                 else:
@@ -2836,11 +2812,12 @@ def run_sim(
                                         if is_true:
                                             d = eff_hit_atk
                                         elif is_arts:
-                                            d = arts_dmg(
-                                                eff_hit_atk, eff_enemy_res(e2, res_pen)
+                                            d = arts_damage(
+                                                eff_hit_atk,
+                                                effective_enemy_resistance(e2, res_pen),
                                             )
                                         else:
-                                            d = phys_dmg(
+                                            d = physical_damage(
                                                 eff_hit_atk,
                                                 max(0.0, e2["def"] - def_pen),
                                             )
@@ -2850,11 +2827,12 @@ def run_sim(
                                 if is_true:
                                     d = eff_hit_atk
                                 elif is_arts:
-                                    d = arts_dmg(
-                                        eff_hit_atk, eff_enemy_res(tgt, res_pen)
+                                    d = arts_damage(
+                                        eff_hit_atk,
+                                        effective_enemy_resistance(tgt, res_pen),
                                     )
                                 else:
-                                    d = phys_dmg(
+                                    d = physical_damage(
                                         eff_hit_atk, max(0.0, tgt["def"] - def_pen)
                                     )
                                 tgt["hp"] -= d

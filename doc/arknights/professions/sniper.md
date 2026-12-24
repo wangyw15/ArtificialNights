@@ -3,7 +3,7 @@
 > 返回目录：[职业总目录](./README.md) | [干员总表](../operators/README.md) | [知识库总目录](../../README.md)
 
 ## 职业定位与常见分支
-狙击负责高台物理输出、优先对空清理无人机与超远程精准点杀，在 `sim_core.py` 中对应 `profession == "SNIPER"`（全员 `RANGED` 部署位）：
+狙击负责高台物理输出、优先对空清理无人机与超远程精准点杀，在 `simulator` 中对应 `profession == "SNIPER"`（全员 `RANGED` 部署位）：
 
 | 分支名称 | `subProfessionId` | 索敌 / 对空特性 | MAA 与实战关键注意点 |
 | :--- | :---: | :---: | :--- |

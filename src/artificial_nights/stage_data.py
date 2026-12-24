@@ -12,7 +12,7 @@
    - temp/homework/<关卡名称>/misc/          : 该关难以归类的临时文件
    - temp/misc/                              : 跨关卡通用临时文件
 
-2. 统一动态元数据解析（供 sim_core.py / validate_homework.py / analyze_stage.py 共用）：
+2. 统一动态元数据解析（供 simulator / validate_homework.py / analyze_stage.py 共用）：
    - 自动根据 level.json 或关卡目录定位同关 meta.json 与 enemies.json
    - 从 meta.json 动态解析 predefines.tokenCards / tokenInsts 的真实名称、属性、技能与范围
    - 仅对 Unity Prefab 资产中未导出至 JSON 的极少数属性（position/instant_consume）提供启发式 + 极简覆写

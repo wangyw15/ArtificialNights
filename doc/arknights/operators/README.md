@@ -2,7 +2,7 @@
 
 > 返回上级目录：[明日方舟本体机制目录](../README.md) | [按职业浏览](../professions/README.md) | [知识库总目录](../../README.md)
 
-> **选人原则（重要）**：配队应始终以当前账号 `user/owned_operators_summary.txt` / `user/owned_operators_full.json` 中的**实际高练度干员**为第一依据，`sim_core.py` 已支持按职业分支与技能 `blackboard` 自动仿真全图鉴任意干员。
+> **选人原则（重要）**：配队应始终以当前账号 `user/owned_operators_summary.txt` / `user/owned_operators_full.json` 中的**实际高练度干员**为第一依据，`simulator` 已支持按职业分支与技能 `blackboard` 自动仿真全图鉴任意干员。
 > **技能选择纪律**：决定干员携带哪个技能前，必须先确认该干员**全部已解锁技能（S1/S2/S3）**的真实数值、回复方式、覆盖率与特殊机制，**最好对比各技能的 DPS（兼顾爆发与真空期）及关卡需求**后再定案，切勿凭惯性默认只带某一个技能。
 > 本目录仅沉淀部分高复杂度机制干员（如永续可关技能、起飞 0 阻挡、形态切换、持续攻击空 A 等）的解包规律与避坑要点，**不构成干员选择倾向或限制**；按职业总览请查阅 [职业目录](../professions/README.md)。
 

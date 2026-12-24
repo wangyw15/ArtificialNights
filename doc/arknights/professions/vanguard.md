@@ -3,7 +3,7 @@
 > 返回目录：[职业总目录](./README.md) | [干员总表](../operators/README.md) | [知识库总目录](../../README.md)
 
 ## 职业定位与常见分支
-先锋核心职责为**低费开局、前期稳线阻挡与部署费用产出**，在 `sim_core.py` 中对应 `profession == "PIONEER"`：
+先锋核心职责为**低费开局、前期稳线阻挡与部署费用产出**，在 `simulator` 中对应 `profession == "PIONEER"`：
 
 | 分支名称 | `subProfessionId` | 站位 | 特性与 MAA 关键注意点 |
 | :--- | :---: | :---: | :--- |

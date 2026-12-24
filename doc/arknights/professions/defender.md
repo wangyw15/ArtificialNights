@@ -3,7 +3,7 @@
 > 返回目录：[职业总目录](./README.md) | [干员总表](../operators/README.md) | [知识库总目录](../../README.md)
 
 ## 职业定位与常见分支
-重装负责高阻挡堵口、后部署吸收远程仇恨及团队防御/治疗托底，在 `sim_core.py` 中对应 `profession == "TANK"`（全员 `MELEE` 部署位）：
+重装负责高阻挡堵口、后部署吸收远程仇恨及团队防御/治疗托底，在 `simulator` 中对应 `profession == "TANK"`（全员 `MELEE` 部署位）：
 
 | 分支名称 | `subProfessionId` | 常规阻挡 | 特性与 MAA 关键注意点 |
 | :--- | :---: | :---: | :--- |

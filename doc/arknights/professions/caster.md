@@ -3,7 +3,7 @@
 > 返回目录：[职业总目录](./README.md) | [干员总表](../operators/README.md) | [知识库总目录](../../README.md)
 
 ## 职业定位与常见分支
-术师是主力高台法术输出与重甲克星，在 `sim_core.py` 中对应 `profession == "CASTER"`（全员 `RANGED` 部署位，普攻默认法伤）：
+术师是主力高台法术输出与重甲克星，在 `simulator` 中对应 `profession == "CASTER"`（全员 `RANGED` 部署位，普攻默认法伤）：
 
 | 分支名称 | `subProfessionId` | 特性与 MAA 关键注意点 |
 | :--- | :---: | :--- |

@@ -3,7 +3,7 @@
 > 返回目录：[职业总目录](./README.md) | [干员总表](../operators/README.md) | [知识库总目录](../../README.md)
 
 ## 职业定位与常见分支
-近卫是地面主力物理/法术/混伤输出与站场核心，在 `sim_core.py` 中对应 `profession == "WARRIOR"`（全员 `MELEE` 部署位）：
+近卫是地面主力物理/法术/混伤输出与站场核心，在 `simulator` 中对应 `profession == "WARRIOR"`（全员 `MELEE` 部署位）：
 
 | 分支名称 | `subProfessionId` | 对空能力 | 特性与 MAA 关键注意点 |
 | :--- | :---: | :---: | :--- |
@@ -15,7 +15,7 @@
 | **斗士 / 无畏者** | `fighter` / `fearless` | 仅对地 | 挡 1 高攻速或高面板单挑，注意防多怪漏兵 |
 
 ## 通用 MAA / 仿真要点
-- `sim_core.py` 通用分支引擎自动按 `lord`（可对空、远程 `0.8x`）、`centurion`（群打所有阻挡）、`artsfghter`（法伤）规则仿真任意未特化近卫。
+- `simulator` 通用分支引擎自动按 `lord`（可对空、远程 `0.8x`）、`centurion`（群打所有阻挡）、`artsfghter`（法伤）规则仿真任意未特化近卫。
 - 选择近卫技能时须结合**持续守线（零真空基石）**与**决战爆发（有真空期）**场景区分：例如 MAA 纯 `SkillDaemon` 守线优先零真空或自动永续技能，避免盲开后在真空期漏怪。
 
 ## 已收录干员参考

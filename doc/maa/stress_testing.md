@@ -11,7 +11,7 @@
 - 坐标合法且 `buildableType` 匹配、避开突袭 `global_forbid_location` 禁用地块；自动识别关卡 `predefines.tokenCards` 预置装置（如爆破装置不计入长期占格）；
 - 无重叠/重复部署、同屏人数 `<= 普通与突袭双上限`。
 
-## 2. 四档基础仿真（`sim_core.run_stress_matrix`）
+## 2. 四档基础仿真（`simulator.run_stress_matrix`）
 - **普通 Lv7、普通 Lv4、突袭 Lv7、突袭 Lv4**（绝境作战 H 关无突袭时传 `cms=(False,)`）全部达到 **100% 击杀、0 漏怪、0 阵亡**；
 - 不依赖一次性免死/复活（圣聆初雪复生、斩业星熊我执、煌锁血）兜底。
 

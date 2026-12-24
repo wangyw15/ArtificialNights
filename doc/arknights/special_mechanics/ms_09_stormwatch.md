@@ -31,7 +31,7 @@
 - **机制**：部署后**立即爆炸**，直接击倒前方一格的破碎支柱，自身随即消失、**不长期占用地块与部署人数上限**。
 - **MAA 作业与工具链规范**：
   - `爆破装置` 由关卡自带，**不要写入 `opers`**，直接在 `actions` 中按 `{"type": "Deploy", "name": "爆破装置", ...}` 部署即可；
-  - `validate_homework.py` 与 `sim_core.py` 均已原生识别 `predefines.tokenCards` 中的 `爆破装置`（即时消耗、不占部署上限），但支柱倒塌与废墟重寻路逻辑仍需在关卡仿真脚本的 `tick_hook` 中按本关支柱坐标挂载。
+  - `validate_homework.py` 与 `simulator` 均已原生识别 `predefines.tokenCards` 中的 `爆破装置`（即时消耗、不占部署上限），但支柱倒塌与废墟重寻路逻辑仍需在关卡仿真脚本的 `tick_hook` 中按本关支柱坐标挂载。
 
 ---
 
