@@ -57,6 +57,10 @@ def parse_skill_profile(
             "extra_targets": 0,
             "heal_scale": 1.0,
             "extra_heal_targets": 0,
+            "heal_damage_scale": 0.0,
+            "heal_damage_radius": 0.0,
+            "heal_damage_targets": 0,
+            "repeat_permanent": False,
             "hp_regen_flat": 0.0,
             "hp_regen_ratio": 0.0,
             "res_pen_fixed": 0.0,
@@ -231,6 +235,11 @@ def parse_skill_profile(
     )
 
     heal_scale = float(bb.get("attack@heal_scale") or bb.get("heal_scale") or 1.0)
+    if sub_prof == "blessing":
+        trait_desc = str((op_data or {}).get("trait") or "")
+        trait_heal = re.search(r"治疗量相当于(\d+(?:\.\d+)?)%攻击力", trait_desc)
+        if trait_heal:
+            heal_scale = float(trait_heal.group(1)) / 100.0
     extra_heal_targets = (
         1
         if any(
@@ -239,6 +248,14 @@ def parse_skill_profile(
         )
         else 0
     )
+    extra_heal_targets = max(
+        extra_heal_targets,
+        int(round(bb.get("attack@max_target_heal_add", 0.0))),
+    )
+    heal_damage_scale = float(bb.get("atk_scale_extra", 0.0))
+    heal_damage_radius = float(bb.get("ability_range_radius", 0.0))
+    heal_damage_targets = int(round(bb.get("max_target_extra", 0.0)))
+    repeat_permanent = "第二次及以后使用" in desc and "持续时间无限" in desc
 
     hp_regen_flat = (
         float(bb.get("hp_recovery_per_sec", 0.0)) if not is_summon_only else 0.0
@@ -398,6 +415,10 @@ def parse_skill_profile(
         "extra_targets": extra_targets,
         "heal_scale": heal_scale,
         "extra_heal_targets": extra_heal_targets,
+        "heal_damage_scale": heal_damage_scale,
+        "heal_damage_radius": heal_damage_radius,
+        "heal_damage_targets": heal_damage_targets,
+        "repeat_permanent": repeat_permanent,
         "hp_regen_flat": hp_regen_flat,
         "hp_regen_ratio": hp_regen_ratio,
         "res_pen_fixed": res_pen_fixed,

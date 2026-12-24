@@ -11,6 +11,8 @@ Step 3 通用离散时间战斗仿真引擎与严格 MAA SkillDaemon 执行器�
   最小增量行为覆写；其余干员及未覆写技能自动走通用数据驱动引擎。
 - 直接解析标准 MAA 作业 JSON，严格模拟 SkillDaemon 盲开（skill_usage=1 满费即开 + click_delay）
   以及操作延迟（action_lag）与寻路平局分歧（prefer_right）。
+- 支持 Sniping/AddBullet 狙击装弹、按 name/location 撤退、疗愈师技能期治疗及
+  “冰淇淋机”回技力/夺取爆发，均从原始技能与装置数据解析。
 - 支持 enemy_modifier 回调、stat_overrides、tick_hook 与 OperatorHook.register 扩展。
 """
 
@@ -727,6 +729,37 @@ class StageContext:
                             "dead": False,
                             "leaked": False,
                             "blocked_by": None,
+                            "sniping_cfg": next(
+                                (
+                                    {
+                                        "init_cd": float(
+                                            sk.get("initCooldown", 5.0) or 5.0
+                                        ),
+                                        "reload": float(
+                                            next(
+                                                (
+                                                    bb.get("value", 10.0)
+                                                    for bb in (
+                                                        reload_sk.get("blackboard")
+                                                        or []
+                                                    )
+                                                    if bb.get("key") == "duration"
+                                                ),
+                                                10.0,
+                                            )
+                                        ),
+                                    }
+                                    for sk in (b.get("skills") or [])
+                                    if sk.get("prefabKey") == "Sniping"
+                                    for reload_sk in (b.get("skills") or [])
+                                    if reload_sk.get("prefabKey") == "AddBullet"
+                                ),
+                                None,
+                            ),
+                            "sniping_reload_t": 0.0,
+                            "trap_damage": tb_map.get(
+                                "shottrap.attack@trapdamage", 0.0
+                            ),
                             "atk_cd": 0.0,
                             "res_debuff_t": 0.0,
                             "res_debuff_val": 0.0,
@@ -882,6 +915,8 @@ class StageContext:
                                 0.0,
                             ),
                         }
+                        if e["sniping_cfg"] is not None:
+                            e["atk_cd"] = e["sniping_cfg"]["init_cd"]
                         if bomb_cfg is not None:
                             e["_native_bomb"] = True
                             e["_bomb_cd"] = bomb_cfg["init_cd"]
@@ -1410,7 +1445,10 @@ class OperatorInstance:
 
         self._apply_skill_max_hp(True)
 
-        if sp["ammo_count"] > 0:
+        if sp["repeat_permanent"] and self.sk_activations >= 2:
+            self.dur = -1.0
+            self.sk_rem = 99999.0
+        elif sp["ammo_count"] > 0:
             extra_ammo = sum(
                 db["add_ammo"]
                 for db in self.talent_profile["delayed_buffs"]
@@ -1647,6 +1685,7 @@ def run_sim(
     cd_scales = rune_info["char_skill_cd_scales"]
     frost_crystals = []
     dream_caretakers = []
+    ice_cream_machines = []
     for inst in ctx.token_insts:
         if inst["hidden"]:
             continue
@@ -1719,6 +1758,47 @@ def run_sim(
                     "tiles": affected,
                     "ally_sp_rate": ally_sp_rate,
                     "sleeper_sp_rate": sleeper_sp_per_tick * 5.0,
+                }
+            )
+        elif ckey == "trap_057_wpnsts":
+            talent_bb = [
+                bb
+                for talent in unit.get("talents") or []
+                for bb in talent.get("blackboard") or []
+            ]
+            if rng_grids:
+                affected = rotate_range_grids(
+                    rng_grids, (px, py), inst["direction"], ctx.cols, ctx.rows
+                )
+            else:
+                affected = {
+                    (x, y)
+                    for y in range(ctx.rows)
+                    for x in range(ctx.cols)
+                    if abs(x - px) + abs(y - py) <= 2
+                }
+            max_hp = float((unit.get("stats") or {}).get("maxHp", 25000.0))
+            ice_cream_machines.append(
+                {
+                    "alias": inst.get("alias") or ckey,
+                    "x": px,
+                    "y": py,
+                    "hp": max_hp,
+                    "max_hp": max_hp,
+                    "regen": float(_bb_lookup(sk_bb, "hp_recovery_per_sec", 75.0)),
+                    "friendly": True,
+                    "tiles": affected,
+                    "sp": float(_bb_lookup(talent_bb, "wpnsts_t_1[ally].sp", 1.0)),
+                    "interval": float(
+                        _bb_lookup(talent_bb, "wpnsts_t_1[ally].interval", 2.0)
+                    ),
+                    "next_sp_t": float(
+                        _bb_lookup(talent_bb, "wpnsts_t_1[ally].interval", 2.0)
+                    ),
+                    "blast_damage": float(
+                        _bb_lookup(talent_bb, "blast_damage", 1000.0)
+                    ),
+                    "stun": float(_bb_lookup(talent_bb, "stun", 5.0)),
                 }
             )
 
@@ -1993,23 +2073,45 @@ def run_sim(
                             )
                         )
                     elif atype == "Retreat":
-                        nm = a["name"]
-                        for o in ops:
-                            if o.name == nm and o.alive:
-                                o.alive = False
-                                o.retreated = True
-                                for be in o.blocked:
-                                    be["blocked_by"] = None
-                                o.blocked = []
-                                refund = math.floor(o.cost * 0.5)
-                                dp = min(99.0, dp + refund)
-                                action_log.append(
-                                    (
-                                        round(t, 1),
-                                        f"Retreat {nm} (+{refund} dp->{dp:.1f})",
-                                    )
+                        nm = a.get("name")
+                        loc = (
+                            tuple(a["location"])
+                            if a.get("location") is not None
+                            else None
+                        )
+                        tgt_o = next(
+                            (
+                                o
+                                for o in ops
+                                if o.alive
+                                and (
+                                    (nm is not None and o.name == nm)
+                                    or (loc is not None and o.pos == loc)
                                 )
-                                break
+                            ),
+                            None,
+                        )
+                        if tgt_o is not None:
+                            tgt_o.alive = False
+                            tgt_o.retreated = True
+                            for be in tgt_o.blocked:
+                                be["blocked_by"] = None
+                            tgt_o.blocked = []
+                            refund = math.floor(tgt_o.cost * 0.5)
+                            dp = min(99.0, dp + refund)
+                            action_log.append(
+                                (
+                                    round(t, 1),
+                                    f"Retreat {tgt_o.name} (+{refund} dp->{dp:.1f})",
+                                )
+                            )
+                        else:
+                            action_log.append(
+                                (
+                                    round(t, 1),
+                                    f"Retreat skip {nm or loc} (not on field)",
+                                )
+                            )
                     elif atype == "Skill":
                         nm = a.get("name")
                         loc = (
@@ -2082,6 +2184,25 @@ def run_sim(
                     aop.dream_sp = sleep_op_max_sp
                     aop.hp = aop.max_hp
                     aop.sp = aop.sp_cost
+
+        # “冰淇淋机”：友方状态下周期回复周围干员技力
+        for machine in ice_cream_machines:
+            if not machine["friendly"]:
+                continue
+            machine["hp"] = min(
+                machine["max_hp"], machine["hp"] + machine["regen"] * dt
+            )
+            machine["next_sp_t"] -= dt
+            if machine["next_sp_t"] <= 1e-9:
+                machine["next_sp_t"] += machine["interval"]
+                for aop in alive_ops:
+                    if (
+                        aop.pos in machine["tiles"]
+                        and not aop.dream_sleeping
+                        and not aop.sk_active
+                        and aop.sp_type == "INCREASE_WITH_TIME"
+                    ):
+                        aop.sp = min(aop.sp_cost, aop.sp + machine["sp"])
 
         active_enemies = [
             e for e in spawns if e["alive"] and not e["dead"] and not e["leaked"]
@@ -2272,6 +2393,8 @@ def run_sim(
 
         # Update enemies
         for e in active_enemies:
+            if e.get("sniping_reload_t", 0.0) > 0:
+                e["sniping_reload_t"] = max(0.0, e["sniping_reload_t"] - dt)
             if e["invincible_t"] > 0:
                 e["invincible_t"] = max(0.0, e["invincible_t"] - dt)
             for k in (
@@ -2343,6 +2466,7 @@ def run_sim(
                 and e["freeze_t"] <= 0
                 and e["levitate_t"] <= 0
                 and e.get("beam_t", 0.0) <= 0
+                and e.get("sniping_reload_t", 0.0) <= 0
             ):
                 spd_mul = 1.0
                 for o in alive_ops:
@@ -2576,7 +2700,46 @@ def run_sim(
                     o.atk_cd = interval
                 continue
 
-            # 2. 医疗职业与治疗模式守护者（如斑点 S1、临光 S2、吽 S2、古米 S2）
+            # 2. 疗愈师（如遥）技能期间改为治疗；部分技能会按实际治疗量造成范围法伤
+            if o.sub_prof == "blessing" and o.sk_active:
+                injured = [
+                    a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6
+                ]
+                if injured:
+                    injured.sort(key=lambda a: a.hp / a.max_hp)
+                    heal_cnt = max(
+                        1,
+                        (sp["max_targets"] if sp["max_targets"] > 0 else 1)
+                        + sp["extra_heal_targets"],
+                    )
+                    for a in injured[:heal_cnt]:
+                        amount = atk_val * sp["heal_scale"]
+                        actual = min(a.max_hp - a.hp, amount)
+                        _heal_ally(o, a, amount)
+                        if (
+                            actual > 0
+                            and sp["heal_damage_scale"] > 0
+                            and sp["heal_damage_radius"] > 0
+                            and sp["heal_damage_targets"] > 0
+                        ):
+                            victims = [
+                                e2
+                                for e2 in visible_enemies
+                                if math.hypot(a.x - e2["x"], a.y - e2["y"])
+                                <= sp["heal_damage_radius"] + 1e-6
+                            ]
+                            victims.sort(key=lambda e2: e2["rem_dist"])
+                            for e2 in victims[: sp["heal_damage_targets"]]:
+                                d = arts_damage(
+                                    actual * sp["heal_damage_scale"],
+                                    effective_enemy_resistance(e2),
+                                )
+                                e2["hp"] -= d
+                                o.dmg_dealt += d
+                    o.atk_cd = interval
+                continue
+
+            # 3. 医疗职业与治疗模式守护者（如斑点 S1、临光 S2、吽 S2、古米 S2）
             if o.profession == "MEDIC" or (o.sk_active and sp["heal_mode"]):
                 injured = [
                     a for a in alive_ops if a.pos in rng and a.hp < a.max_hp - 1e-6
@@ -2614,7 +2777,7 @@ def run_sim(
                     o.atk_cd = interval
                 continue
 
-            # 3. 通用战斗子职业数据驱动攻击引擎
+            # 4. 通用战斗子职业数据驱动攻击引擎
             can_hit_air = (
                 (o.position == "RANGED" and o.sub_prof != "bombarder")
                 or o.sub_prof == "lord"
@@ -2896,6 +3059,8 @@ def run_sim(
         ]
         alive_ops = [o for o in ops if o.alive]
         for e in visible_enemies:
+            if e.get("sniping_reload_t", 0.0) > 0:
+                continue
             # ForeverEnhance (圣堂剑士: consume 1 ammo every 6s for permanent +20% ATK & +20% SPD)
             if e.get("enhance_cfg") and e["enhance_stacks"] < e["enhance_cfg"]["ammo"]:
                 e["enhance_timer"] += dt
@@ -3066,6 +3231,51 @@ def run_sim(
                 ]
                 cands.sort(key=lambda x: x.deploy_order, reverse=True)
                 targets = cands[: max(1, int(e.get("multi_target", 1)))]
+            trap_target = None
+            if e["blocked_by"] is None and e.get("trap_damage", 0.0) > 0:
+                trap_candidates = [
+                    machine
+                    for machine in ice_cream_machines
+                    if machine["friendly"]
+                    and math.hypot(e["x"] - machine["x"], e["y"] - machine["y"])
+                    <= e["range_r"] + 1e-6
+                ]
+                if trap_candidates:
+                    trap_target = min(
+                        trap_candidates,
+                        key=lambda machine: math.hypot(
+                            e["x"] - machine["x"], e["y"] - machine["y"]
+                        ),
+                    )
+            if trap_target is not None:
+                trap_target["hp"] -= e["atk"] + e["trap_damage"]
+                e["atk_cd"] = e["bat"] / (e_aspd / 100.0)
+                if trap_target["hp"] <= 0:
+                    trap_target["friendly"] = False
+                    for aop in alive_ops:
+                        if aop.pos not in trap_target["tiles"]:
+                            continue
+                        aop.take_damage(
+                            trap_target["blast_damage"],
+                            "MAGIC",
+                            alive_ops,
+                            attacker=None,
+                            reflect_ranged=False,
+                        )
+                        aop.freeze_t = max(aop.freeze_t, trap_target["stun"])
+                        if not aop.alive:
+                            deaths.append(
+                                (
+                                    round(t, 1),
+                                    aop.name,
+                                    e["name"] + "(capture)",
+                                    (trap_target["x"], trap_target["y"]),
+                                )
+                            )
+                            for be in aop.blocked:
+                                be["blocked_by"] = None
+                            aop.blocked = []
+                continue
             if targets:
                 dmg_atk = e["atk"] * float(e.get("atk_mul_next", 1.0))
                 e["atk_mul_next"] = 1.0
@@ -3140,6 +3350,8 @@ def run_sim(
                                 be["blocked_by"] = None
                             tgt_op.blocked = []
                 e["atk_cd"] = e["bat"] / (e_aspd / 100.0)
+                if e.get("sniping_cfg") is not None:
+                    e["sniping_reload_t"] = e["sniping_cfg"]["reload"]
                 if e["hp"] <= 0 and not e["dead"]:
                     e["dead"] = True
                     e["alive"] = False
