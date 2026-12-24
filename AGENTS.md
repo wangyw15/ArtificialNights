@@ -129,8 +129,8 @@ ArtificialNights/
 │   └── homework_minimal.json       # MAA 作业标准 JSON 最小合法骨架
 ├── src/
 │   └── artificial_nights/          # [只读/不可变] 核心 Python 包、作业站检索与四步工具链
-│       ├── __init__.py             # 根包入口（导出共享路径常量）
-│       ├── paths.py                # 跨模块共用的工作区根目录与默认目录/文件路径常量（WORKSPACE、USER_DIR 等）
+│       ├── __init__.py             # 根包入口（导出默认路径常量与个人配置/干员箱读取接口）
+│       ├── user.py                 # 跨模块共用的默认路径常量与个人配置/干员箱/解析缓存读取工具（WORKSPACE、load_user_config 等）
 │       ├── data/                   # Step 1：关卡数据规范、名称解析与提取工具子包（__init__.py 统一导出对外入口）
 │       │   ├── __init__.py         # 对外公开入口（stage / stage_resolver 与按需延迟导出的 extract 接口）
 │       │   ├── extract.py          # Step 1：环境自检、干员箱与关卡数据提取
@@ -174,7 +174,7 @@ ArtificialNights/
   - `doc/README.md`：知识库总目录索引（按需定位下方章节文件）
   - `doc/arknights/`：明日方舟本体机制章节（`data_parsing.md`、`map_and_pathing.md`、`combat_and_aggro/README.md`、`special_mechanics/README.md`、`professions/README.md`、`operators/README.md` 及各自子文件）
   - `doc/maa/`：MAA 作业与运行期机制章节（`coordinates_and_box.md`、`homework_spec.md`、`runtime_pitfalls.md`、`stress_testing.md`）
-  - `src/artificial_nights/paths.py`（并由 `src/artificial_nights/__init__.py` 统一导出）：跨模块共用的工作区根目录（`WORKSPACE`）及默认目录/文件路径常量（`USER_DIR`、`HOMEWORK_DIR`、`TEMP_DIR`、`TEMP_HOMEWORK_DIR`、`TEMP_MISC_DIR`、`DEFAULT_CONFIG_PATH`、`DEFAULT_BOX_PATH`、`DEFAULT_OPS_FULL_PATH`、`DEFAULT_OPS_SUMMARY_PATH`）
+  - `src/artificial_nights/user.py`（并由 `src/artificial_nights/__init__.py` 统一导出）：跨模块共用的工作区根目录（`WORKSPACE`）及默认目录/文件路径常量（`USER_DIR`、`HOMEWORK_DIR`、`TEMP_DIR`、`TEMP_HOMEWORK_DIR`、`TEMP_MISC_DIR`、`DEFAULT_CONFIG_PATH`、`DEFAULT_BOX_PATH`、`DEFAULT_OPS_FULL_PATH`、`DEFAULT_OPS_SUMMARY_PATH`），以及个人配置（`load_user_config`、`resolve_gamedata_dir`、`normalize_gamedata_dir`、`is_placeholder_path`）、MAA 干员箱（`load_operator_box`、`load_owned_operator_box`、`load_owned_operators`）与干员解析缓存（`load_ops_full_data`、`load_ops_db_with_const`、`load_ops_db`）的共用读取接口
   - `src/artificial_nights/data/`（Step 1 关卡数据、名称解析与提取工具子包）：
     - `__init__.py`：统一导出 `stage` 与 `stage_resolver` 公开符号，并按需延迟导出 `extract` 接口，外部文件统一从 `artificial_nights.data` 导入
     - `stage.py`：统一 `temp/homework/<关卡名称>/` 固定文件名路径规范、`meta.json` 预置装置/特殊地块动态加载、`runes` 难度掩码与禁格解析、干员阵营判定的共用底层模块

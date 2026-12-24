@@ -7,10 +7,11 @@ from typing import Any
 
 try:
     from artificial_nights.data import StageSource
-    from artificial_nights.paths import TEMP_MISC_DIR
+    from artificial_nights.user import TEMP_MISC_DIR
 except ImportError:
     from data import StageSource
-    from paths import TEMP_MISC_DIR
+
+    from user import TEMP_MISC_DIR
 
 DEFAULT_BASE_URL = "https://prts.maa.plus"
 DEFAULT_TIMEOUT = 15.0

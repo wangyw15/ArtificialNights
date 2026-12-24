@@ -38,9 +38,13 @@ try:
         resolve_stages,
         stage_subdir,
     )
-    from artificial_nights.paths import (
+    from artificial_nights.user import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
+        load_owned_operator_box,
+    )
+    from artificial_nights.user import (
+        load_owned_operators as load_owned_operators,
     )
 except ImportError:
     from data import (
@@ -52,9 +56,14 @@ except ImportError:
         resolve_stages,
         stage_subdir,
     )
-    from paths import (
+
+    from user import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
+        load_owned_operator_box,
+    )
+    from user import (
+        load_owned_operators as load_owned_operators,
     )
 
 if __package__:
@@ -459,29 +468,6 @@ def _parse_content_json(raw_content: Any) -> dict[str, Any]:
         except json.JSONDecodeError as ex:
             raise PrtsPlusError(f"作业 content JSON 解析失败: {ex}") from ex
     return {}
-
-
-def load_owned_operator_box(
-    box_path: str | Path = DEFAULT_BOX_PATH,
-) -> dict[str, dict[str, Any]]:
-    """读取 MAA 导出的个人干员箱（含 UTF-8 BOM），返回已拥有干员的完整条目映射（含 elite/level/potential）。"""
-    path = Path(box_path)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"未找到个人干员箱导出文件: {path}（请从 MAA 导出至 user/Arknights_OperBox_Export.json）"
-        )
-    with path.open(encoding="utf-8-sig") as f:
-        rows = json.load(f)
-    return {
-        str(item["name"]).strip(): item
-        for item in rows
-        if isinstance(item, dict) and item.get("own") and item.get("name")
-    }
-
-
-def load_owned_operators(box_path: str | Path = DEFAULT_BOX_PATH) -> set[str]:
-    """读取 MAA 导出的个人干员箱（含 UTF-8 BOM），返回已拥有干员名称集合。"""
-    return set(load_owned_operator_box(box_path).keys())
 
 
 def _copilot_matches_level(summary: CopilotSummary, level: StageRecord) -> bool:

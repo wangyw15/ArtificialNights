@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from artificial_nights.paths import TEMP_DIR, WORKSPACE
+    from artificial_nights.user import TEMP_DIR, WORKSPACE
 except ImportError:
-    from paths import TEMP_DIR, WORKSPACE
+    from user import TEMP_DIR, WORKSPACE
 
 STAGE_LEVEL_FILENAME = "level.json"
 STAGE_CM_LEVEL_FILENAME = "level_cm.json"

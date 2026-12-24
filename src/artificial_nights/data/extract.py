@@ -26,7 +26,7 @@ if not __package__:
         sys.path.insert(0, _src_dir)
 
 try:
-    from artificial_nights.paths import (
+    from artificial_nights.user import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
         DEFAULT_OPS_FULL_PATH,
@@ -35,9 +35,19 @@ try:
         TEMP_MISC_DIR,
         USER_DIR,
         WORKSPACE,
+        is_placeholder_path,
+        load_operator_box,
+        load_ops_db,
+        load_ops_full_data,
+        load_owned_operator_box,
+        load_user_config,
+        normalize_gamedata_dir,
+    )
+    from artificial_nights.user import (
+        resolve_gamedata_dir as _resolve_gamedata_dir,
     )
 except ImportError:
-    from paths import (
+    from user import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
         DEFAULT_OPS_FULL_PATH,
@@ -46,6 +56,16 @@ except ImportError:
         TEMP_MISC_DIR,
         USER_DIR,
         WORKSPACE,
+        is_placeholder_path,
+        load_operator_box,
+        load_ops_db,
+        load_ops_full_data,
+        load_owned_operator_box,
+        load_user_config,
+        normalize_gamedata_dir,
+    )
+    from user import (
+        resolve_gamedata_dir as _resolve_gamedata_dir,
     )
 
 if __package__:
@@ -86,13 +106,6 @@ DEFAULT_BOX = DEFAULT_BOX_PATH
 BOX_CACHE_SCHEMA_VERSION = 2
 
 
-def is_placeholder_path(path_str):
-    if not path_str or not str(path_str).strip():
-        return True
-    s = str(path_str).strip()
-    return ("<" in s and ">" in s) or s in ("TODO", "YOUR_PATH_HERE")
-
-
 def format_gamedata_guide(config_path=DEFAULT_CONFIG):
     rel_cfg = os.path.relpath(config_path, WORKSPACE)
     return (
@@ -118,42 +131,19 @@ def format_box_guide(box_path=DEFAULT_BOX):
     )
 
 
-def normalize_gamedata_dir(path_str):
-    p = os.path.normpath(os.path.expanduser(path_str.strip()))
-    for cand in (
-        p,
-        os.path.join(p, "gamedata"),
-        os.path.join(p, "zh_CN", "gamedata"),
-        os.path.join(p, "cn", "gamedata"),
-    ):
-        try:
-            if os.path.isdir(os.path.join(cand, "excel")):
-                return cand
-        except OSError:
-            pass
-    return p
-
-
 def resolve_gamedata_dir(cli_gamedata=None, config_path=DEFAULT_CONFIG):
-    if cli_gamedata and not is_placeholder_path(cli_gamedata):
-        return normalize_gamedata_dir(cli_gamedata)
-    if config_path and os.path.exists(config_path):
-        try:
-            with open(config_path, encoding="utf-8-sig") as f:
-                cfg = json.load(f)
-        except Exception as ex:
-            sys.exit(
-                f"[config] 无法解析 {config_path}: {ex}\n\n{format_gamedata_guide(config_path)}"
-            )
-        raw = cfg.get("arknights_gamedata_dir")
-        if raw and not is_placeholder_path(raw):
-            return normalize_gamedata_dir(raw)
-    env_dir = os.environ.get("ARKNIGHTS_GAMEDATA_DIR")
-    if env_dir and not is_placeholder_path(env_dir):
-        return normalize_gamedata_dir(env_dir)
-    sys.exit(
-        f"[config] 未配置有效的 arknights_gamedata_dir（检查 {config_path}）。\n\n{format_gamedata_guide(config_path)}"
-    )
+    try:
+        return str(
+            _resolve_gamedata_dir(gamedata_dir=cli_gamedata, config_path=config_path)
+        )
+    except FileNotFoundError:
+        sys.exit(
+            f"[config] 未配置有效的 arknights_gamedata_dir（检查 {config_path}）。\n\n{format_gamedata_guide(config_path)}"
+        )
+    except (ValueError, OSError) as ex:
+        sys.exit(
+            f"[config] 无法解析 {config_path}: {ex}\n\n{format_gamedata_guide(config_path)}"
+        )
 
 
 def check_environment(
@@ -171,14 +161,13 @@ def check_environment(
     raw_gd = None
     gd_source = None
     if cli_gamedata and not is_placeholder_path(cli_gamedata):
-        raw_gd, gd_source = cli_gamedata, "--gamedata"
+        raw_gd, gd_source = str(cli_gamedata), "--gamedata"
     elif config_path and os.path.exists(config_path):
         try:
-            with open(config_path, encoding="utf-8-sig") as f:
-                cfg = json.load(f)
+            cfg = load_user_config(config_path)
             val = cfg.get("arknights_gamedata_dir")
             if val and not is_placeholder_path(val):
-                raw_gd, gd_source = val, os.path.relpath(config_path, WORKSPACE)
+                raw_gd, gd_source = str(val), os.path.relpath(config_path, WORKSPACE)
             else:
                 print(
                     f"[MISSING] {os.path.relpath(config_path, WORKSPACE)} 中的 arknights_gamedata_dir 未填写或仍为占位符"
@@ -204,15 +193,16 @@ def check_environment(
 
     if raw_gd:
         resolved_gd = normalize_gamedata_dir(raw_gd)
-        stage_tbl = os.path.join(resolved_gd, "excel", "stage_table.json")
-        char_tbl = os.path.join(resolved_gd, "excel", "character_table.json")
+        stage_tbl = resolved_gd / "excel" / "stage_table.json"
+        char_tbl = resolved_gd / "excel" / "character_table.json"
         try:
-            gd_readable = os.path.isfile(stage_tbl) and os.path.isfile(char_tbl)
+            gd_readable = stage_tbl.is_file() and char_tbl.is_file()
         except OSError:
             gd_readable = False
 
         if gd_readable:
-            if os.path.normpath(raw_gd) != resolved_gd:
+            raw_norm = Path(os.path.normpath(os.path.expanduser(raw_gd.strip())))
+            if raw_norm != resolved_gd:
                 print(
                     f"[OK] 游戏数据配置 ({gd_source}): {raw_gd} -> {resolved_gd}（核心表可读）"
                 )
@@ -236,11 +226,8 @@ def check_environment(
         setup_missing.append("box")
     else:
         try:
-            with open(box_path, encoding="utf-8-sig") as f:
-                box_data = json.load(f)
-            if not isinstance(box_data, list):
-                raise ValueError("根节点应为 JSON 数组")
-            owned_cnt = sum(1 for o in box_data if isinstance(o, dict) and o.get("own"))
+            box_data = load_operator_box(box_path)
+            owned_cnt = sum(1 for o in box_data if o.get("own"))
             print(
                 f"[OK] 个人干员箱已就绪: {rel_box}（共 {len(box_data)} 条，已拥有 {owned_cnt} 名干员）"
             )
@@ -405,13 +392,11 @@ def file_sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def is_box_cache_fresh(box_path):
-    cache_path = DEFAULT_OPS_FULL_PATH
+def is_box_cache_fresh(box_path, cache_path=DEFAULT_OPS_FULL_PATH):
     if not os.path.exists(cache_path) or not os.path.exists(box_path):
         return False
     try:
-        with open(cache_path, encoding="utf-8") as f:
-            meta = json.load(f).get("source_meta", {})
+        meta = load_ops_full_data(cache_path).get("source_meta") or {}
         return (
             meta.get("box_sha256") == file_sha256(box_path)
             and int(meta.get("schema_version") or 1) >= BOX_CACHE_SCHEMA_VERSION
@@ -566,8 +551,7 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
         gamedata_dir_getter() if callable(gamedata_dir_getter) else gamedata_dir_getter
     )
     os.makedirs(USER_DIR, exist_ok=True)
-    with open(box_path, encoding="utf-8-sig") as f:
-        box = json.load(f)
+    box = load_operator_box(box_path)
 
     char_table = load_game_json(
         gamedata_dir, os.path.join("excel", "character_table.json")
@@ -1520,13 +1504,13 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
 
 def dump_core_bb(names):
     cache_path = DEFAULT_OPS_FULL_PATH
-    if not os.path.exists(cache_path):
+    try:
+        ops = load_ops_db(cache_path)
+    except FileNotFoundError:
         sys.exit(
             f"[core-bb] 未找到干员解析缓存: {cache_path}\n"
             "请先运行 uv run python -B src/artificial_nights/data/extract.py --check-env 检查环境并执行 --box 生成缓存。"
         )
-    with open(cache_path, encoding="utf-8") as f:
-        ops = {o["name"]: o for o in json.load(f)["operators"]}
     for n in names:
         o = ops.get(n)
         if not o:
@@ -1560,7 +1544,9 @@ def dump_core_bb(names):
 
 
 def extract_upgrade_targets(gamedata_dir, box_path, spec_str):
-    if not os.path.exists(box_path):
+    try:
+        box = load_owned_operator_box(box_path)
+    except FileNotFoundError:
         sys.exit(
             f"[upgrade] 未找到干员箱导出文件: {box_path}\n\n{format_box_guide(box_path)}"
         )
@@ -1571,8 +1557,6 @@ def extract_upgrade_targets(gamedata_dir, box_path, spec_str):
     skill_table = load_game_json(
         gamedata_dir, os.path.join("excel", "skill_table.json")
     )
-    with open(box_path, encoding="utf-8-sig") as f:
-        box = {o["name"]: o for o in json.load(f) if o.get("own")}
 
     out = {}
     for item in spec_str.split(","):

@@ -32,7 +32,13 @@ try:
         rotate_range_grids,
         rune_matches_difficulty,
     )
-    from artificial_nights.paths import DEFAULT_OPS_FULL_PATH
+    from artificial_nights.user import (
+        DEFAULT_OPS_FULL_PATH,
+        load_ops_db_with_const,
+    )
+    from artificial_nights.user import (
+        load_ops_db as load_ops_db,
+    )
 except ImportError:
     from data import (
         discover_stage_dir_assets,
@@ -45,7 +51,14 @@ except ImportError:
         rotate_range_grids,
         rune_matches_difficulty,
     )
-    from paths import DEFAULT_OPS_FULL_PATH
+
+    from user import (
+        DEFAULT_OPS_FULL_PATH,
+        load_ops_db_with_const,
+    )
+    from user import (
+        load_ops_db as load_ops_db,
+    )
 
 from .damage import (
     arts_damage,
@@ -77,25 +90,6 @@ DEFAULT_OPS_DB = DEFAULT_OPS_FULL_PATH
 # 兼容旧版 v1 干员缓存的兜底导出符号
 RHODES_ISLAND_OPS = _LEGACY_RHODES_ISLAND_OPS
 _LEGACY_ARTS_SUBPROFS = LEGACY_ARTS_SUBPROFS
-
-
-def load_ops_db_with_const(path=DEFAULT_OPS_DB):
-    if not os.path.exists(path):
-        raise FileNotFoundError(
-            f"未找到个人干员解析缓存 {path}。首次使用请先运行 "
-            "`uv run python -B src/artificial_nights/data/extract.py --check-env` 按引导配置环境并执行 `--box`。"
-        )
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    ops_map = {o["name"]: o for o in data["operators"]}
-    game_const = data.get("game_const") or {}
-    return ops_map, game_const
-
-
-def load_ops_db(path=DEFAULT_OPS_DB):
-    ops_map, _ = load_ops_db_with_const(path)
-    return ops_map
-
 
 _is_rhodes_island = is_rhodes_island
 _bb_lookup = bb_lookup

@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -25,9 +24,9 @@ DEFAULT_STAGE_SOURCE: StageSource = "local"
 VALID_STAGE_SOURCES: tuple[StageSource, ...] = ("local", "prts_plus")
 
 try:
-    from artificial_nights.paths import DEFAULT_CONFIG_PATH
+    from artificial_nights.user import DEFAULT_CONFIG_PATH, resolve_gamedata_dir
 except ImportError:
-    from paths import DEFAULT_CONFIG_PATH
+    from user import DEFAULT_CONFIG_PATH, resolve_gamedata_dir
 
 _DIFFICULTY_TAG_RE = re.compile(r"[（(](标准|磨难|剧情|突袭|险地|普通)[）)]\s*$")
 _PUNCT_RE = re.compile(r'[\s\-—–_·・,，。！？!?“”"\'‘’《》【】\[\]()（）:：;；]+')
@@ -97,53 +96,6 @@ def _normalize_text(text: str) -> str:
     return _PUNCT_RE.sub("", (text or "").strip()).lower()
 
 
-def _is_placeholder_path(path_str: Any) -> bool:
-    if not path_str or not str(path_str).strip():
-        return True
-    s = str(path_str).strip()
-    return ("<" in s and ">" in s) or s in ("TODO", "YOUR_PATH_HERE")
-
-
-def _normalize_gamedata_dir(path_str: str) -> Path:
-    p = Path(os.path.normpath(os.path.expanduser(path_str.strip())))
-    for cand in (
-        p,
-        p / "gamedata",
-        p / "zh_CN" / "gamedata",
-        p / "cn" / "gamedata",
-    ):
-        try:
-            if (cand / "excel").is_dir():
-                return cand
-        except OSError:
-            pass
-    return p
-
-
-def _resolve_local_gamedata_dir(
-    gamedata_dir: str | Path | None = None,
-    config_path: str | Path = DEFAULT_CONFIG_PATH,
-) -> Path:
-    if gamedata_dir is not None and not _is_placeholder_path(str(gamedata_dir)):
-        return _normalize_gamedata_dir(str(gamedata_dir))
-
-    cfg_path = Path(config_path)
-    if cfg_path.exists():
-        with cfg_path.open(encoding="utf-8-sig") as f:
-            cfg = json.load(f)
-        raw = cfg.get("arknights_gamedata_dir")
-        if raw and not _is_placeholder_path(raw):
-            return _normalize_gamedata_dir(str(raw))
-
-    env_dir = os.environ.get("ARKNIGHTS_GAMEDATA_DIR")
-    if env_dir and not _is_placeholder_path(env_dir):
-        return _normalize_gamedata_dir(env_dir)
-
-    raise FileNotFoundError(
-        f"未配置有效的 arknights_gamedata_dir（检查 {cfg_path} 或环境变量 ARKNIGHTS_GAMEDATA_DIR）"
-    )
-
-
 def load_local_stages(
     *,
     stage_table: dict[str, Any] | None = None,
@@ -152,7 +104,7 @@ def load_local_stages(
 ) -> list[StageRecord]:
     """从本地 gamedata 的 excel/stage_table.json 加载全部关卡元数据。"""
     if stage_table is None:
-        gd_dir = _resolve_local_gamedata_dir(gamedata_dir, config_path)
+        gd_dir = resolve_gamedata_dir(gamedata_dir, config_path)
         table_path = gd_dir / "excel" / "stage_table.json"
         if not table_path.exists():
             raise FileNotFoundError(f"未找到本地关卡表: {table_path}")

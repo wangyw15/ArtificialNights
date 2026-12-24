@@ -6,6 +6,17 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+try:
+    from artificial_nights.user import (
+        load_owned_operator_box,
+        load_owned_operators,
+    )
+except ImportError:
+    from user import (
+        load_owned_operator_box,
+        load_owned_operators,
+    )
+
 from .common import (
     DEFAULT_BASE_URL,
     DEFAULT_OUT_DIR,
@@ -30,8 +41,6 @@ if TYPE_CHECKING:
         check_opers_requirements,
         fetch_homeworks_by_stage,
         get_copilot,
-        load_owned_operator_box,
-        load_owned_operators,
         load_stages,
         match_levels,
         parse_prts_plus_stage,
@@ -52,8 +61,6 @@ _CLIENT_EXPORTS = frozenset(
         "check_opers_requirements",
         "fetch_homeworks_by_stage",
         "get_copilot",
-        "load_owned_operator_box",
-        "load_owned_operators",
         "load_stages",
         "match_levels",
         "parse_prts_plus_stage",

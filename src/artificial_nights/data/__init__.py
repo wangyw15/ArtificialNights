@@ -7,7 +7,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 try:
-    from artificial_nights.paths import (
+    from artificial_nights.user import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
         DEFAULT_OPS_FULL_PATH,
@@ -19,7 +19,7 @@ try:
         WORKSPACE,
     )
 except ImportError:
-    from paths import (
+    from user import (
         DEFAULT_BOX_PATH,
         DEFAULT_CONFIG_PATH,
         DEFAULT_OPS_FULL_PATH,

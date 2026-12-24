@@ -33,10 +33,12 @@ try:
         resolve_stage_token_insts,
         stage_homework_dir,
     )
-    from artificial_nights.paths import (
+    from artificial_nights.user import (
         DEFAULT_BOX_PATH,
         DEFAULT_OPS_FULL_PATH,
         HOMEWORK_DIR,
+        load_ops_db,
+        load_owned_operator_box,
     )
 except ImportError:
     from data import (
@@ -51,10 +53,13 @@ except ImportError:
         resolve_stage_token_insts,
         stage_homework_dir,
     )
-    from paths import (
+
+    from user import (
         DEFAULT_BOX_PATH,
         DEFAULT_OPS_FULL_PATH,
         HOMEWORK_DIR,
+        load_ops_db,
+        load_owned_operator_box,
     )
 
 DEFAULT_BOX = DEFAULT_BOX_PATH
@@ -617,22 +622,21 @@ def main():
     )
     args = p.parse_args()
 
-    if not os.path.exists(args.box):
+    try:
+        box = load_owned_operator_box(args.box)
+    except FileNotFoundError:
         sys.exit(
             f"[setup] 未找到个人干员箱: {args.box}\n"
             "请打开 MAA -> 小工具 -> 干员识别 -> 导出到 JSON，保存到 user/Arknights_OperBox_Export.json，"
             "然后运行 uv run python -B src/artificial_nights/data/extract.py --check-env 检查环境。"
         )
-    if not os.path.exists(args.ops_full):
+    try:
+        ops_full = load_ops_db(args.ops_full)
+    except FileNotFoundError:
         sys.exit(
             f"[setup] 未找到干员解析缓存: {args.ops_full}\n"
             "请先运行 uv run python -B src/artificial_nights/data/extract.py --box 生成缓存（首次使用可先运行 --check-env）。"
         )
-
-    with open(args.box, encoding="utf-8-sig") as f:
-        box = {o["name"]: o for o in json.load(f) if o.get("own")}
-    with open(args.ops_full, encoding="utf-8") as f:
-        ops_full = {o["name"]: o for o in json.load(f)["operators"]}
 
     if not args.target:
         files = sorted(glob.glob(os.path.join(HOMEWORK_DIR, "*.json")))
