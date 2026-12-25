@@ -103,7 +103,7 @@ else:
 
 DEFAULT_CONFIG = DEFAULT_CONFIG_PATH
 DEFAULT_BOX = DEFAULT_BOX_PATH
-BOX_CACHE_SCHEMA_VERSION = 2
+BOX_CACHE_SCHEMA_VERSION = 3
 
 
 def format_gamedata_guide(config_path=DEFAULT_CONFIG):
@@ -562,9 +562,6 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
     range_table = load_game_json(
         gamedata_dir, os.path.join("excel", "range_table.json")
     )
-    range_table = load_game_json(
-        gamedata_dir, os.path.join("excel", "range_table.json")
-    )
     const_path = os.path.join(gamedata_dir, "excel", "gamedata_const.json")
     gamedata_const = (
         load_game_json(gamedata_dir, os.path.join("excel", "gamedata_const.json"))
@@ -578,6 +575,7 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
     full_ops = []
     summary_lines = [f"=== Owned Operators Total: {len(owned)} ==="]
     token_keys = set()
+    token_owner_map = {}  # tokenKey -> 召唤它的干员 canonical charId
 
     for op in owned:
         cid = op["id"]
@@ -620,6 +618,18 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
                     }
                 )
 
+        display_tokens = list((cdata.get("displayTokenDict") or {}).keys())
+        summon_token_meta = {}
+        for dtk in display_tokens:
+            token_keys.add(dtk)
+            token_owner_map.setdefault(dtk, cid)
+            td = char_table.get(dtk) or {}
+            if not td.get("name"):
+                continue
+            rp = td.get("position")
+            bp = rp if rp in ("MELEE", "RANGED") else "MELEE"
+            summon_token_meta[td["name"]] = {"position": bp, "key": dtk}
+
         skills_out = []
         for si, sk in enumerate(cdata.get("skills") or [], start=1):
             req_phase = parse_phase((sk.get("unlockCond") or {}).get("phase", 0))
@@ -629,6 +639,7 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
                 token_keys.add(sk["overrideTokenKey"])
             if cdata.get("tokenKey"):
                 token_keys.add(cdata["tokenKey"])
+                token_owner_map.setdefault(cdata["tokenKey"], cid)
             sdata = skill_table.get(sk_id) if sk_id else None
             if not sdata:
                 continue
@@ -722,6 +733,13 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
             "talents": talents_out,
             "skills": skills_out,
             "tokenKey": cdata.get("tokenKey"),
+            "displayTokenDict": cdata.get("displayTokenDict") or {},
+            "summon_token_names": [
+                char_table[k].get("name")
+                for k in display_tokens
+                if k in char_table and char_table[k].get("name")
+            ],
+            "summon_token_meta": summon_token_meta,
         }
         full_ops.append(entry)
 
@@ -752,9 +770,29 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
     for tk in sorted(token_keys):
         if tk in char_table:
             tdata = char_table[tk]
+            auto_revive_time = 0.0
+            for t in tdata.get("talents") or []:
+                for c in t.get("candidates") or []:
+                    cdesc = c.get("description") or ""
+                    if "自动刷新" in cdesc or "后自动" in cdesc and "秒" in cdesc:
+                        for bb in c.get("blackboard") or []:
+                            if bb.get("key") == "interval" and bb.get("value"):
+                                auto_revive_time = float(bb["value"])
+            first_phase = (tdata.get("phases") or [{}])[0]
+            kfs0 = first_phase.get("attributesKeyFrames") or [{}]
+            blk0 = (kfs0[0].get("data") or {}).get("blockCnt", 0) or 0
+            raw_pos = tdata.get("position")
+            build_pos = (
+                raw_pos
+                if raw_pos in ("MELEE", "RANGED")
+                else ("MELEE" if (blk0 > 0 or raw_pos == "ALL") else "MELEE")
+            )
             tokens_out[tk] = {
                 "name": tdata.get("name"),
-                "position": tdata.get("position"),
+                "position": raw_pos,
+                "build_position": build_pos,
+                "owner_id": token_owner_map.get(tk),
+                "auto_revive_time": auto_revive_time,
                 "description": strip_tags(tdata.get("description")),
                 "phases": [
                     {
@@ -772,6 +810,7 @@ def extract_owned_operators(gamedata_dir_getter, box_path, force=False):
                             "desc": format_desc(
                                 c.get("description"), c.get("blackboard")
                             ),
+                            "blackboard": c.get("blackboard"),
                         }
                         for c in (t.get("candidates") or [])
                     ]
@@ -875,6 +914,10 @@ def tile_sym(t):
         return "TI"
     if "telout" in tk:
         return "TO"
+    if tk == "tile_sleep_wall" and bt == "RANGED":
+        return "R*"
+    if tk == "tile_sleep_road" and bt == "MELEE":
+        return ".*"
     if "wall" in tk and bt == "RANGED":
         return "R "
     if "road" in tk and bt == "MELEE":
@@ -1103,6 +1146,12 @@ def render_stage_summary_markdown(
                 + " ".join(tile_sym(tiles[grid[y][x]]) for x in range(cols))
             )
         md.append("```")
+        md.append("")
+        md.append(
+            "图例：`S` 敌方侵入点、`E` 蓝门、`H` 地穴、`R` 普通高台（可部署远程）、`.` 普通地面（可部署近战）、"
+            "`R*` 入梦高台（部署远程会入梦）、`.*` 入梦地面（部署近战会入梦）、`==` 围墙（可放近战不可通行）、"
+            "`IN` 活性源石、`TI/TO` 传送门、`##` 禁入区、`G` 草丛、`_` 不可部署地面。"
+        )
         md.append("")
 
         tile_summary = {}
@@ -1430,7 +1479,12 @@ def extract_stage(gamedata_dir, query, slug=None, stage_source="local"):
                     enemy_db, handbook_data, extra_eid, 0, None
                 )
         if used_tile_keys & {"tile_sleep_road", "tile_sleep_wall"}:
-            for slp_eid in ("enemy_10092_hlslp", "enemy_10092_hlslp_3"):
+            for slp_eid in (
+                "enemy_10092_hlslp",
+                "enemy_10092_hlslp_1",
+                "enemy_10092_hlslp_2",
+                "enemy_10092_hlslp_3",
+            ):
                 if slp_eid not in enemies_parsed and slp_eid in enemy_db:
                     enemies_parsed[slp_eid] = resolve_enemy(
                         enemy_db, handbook_data, slp_eid, 0, None

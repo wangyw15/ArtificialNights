@@ -84,6 +84,22 @@ class OperatorHook:
         """返回 True 表示钩子接管本次攻击/治疗结算；返回 False 自动回落通用数据驱动引擎。"""
         return False
 
+    def on_ally_deploy(self, op: Any, new_op: Any, sim: Any) -> None:
+        """每当有新单位部署时触发（在场且未入睡的钩子干员均会回调）。"""
+
+    def extend_targets(
+        self,
+        op: Any,
+        sim: Any,
+        rng: set[tuple[int, int]],
+        in_r: list[Any],
+    ) -> list[Any]:
+        """在通用目标排序/筛选前补充额外可攻击目标（返回更新后的列表）。"""
+        return in_r
+
+    def on_bubble_break(self, src: Any, ally: Any, sim: Any) -> None:
+        """挂在 ally 身上的浮泡（庇护层）破碎时回调（src 为赋予者）。"""
+
     _prebuilt_hooks: dict[str, OperatorHook] = {}
     _hooks: dict[str, OperatorHook] = {}
 

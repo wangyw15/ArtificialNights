@@ -515,6 +515,11 @@ def analyze_stage(
             )
             hit_deps = []
             desc_txt = unit.get("description") or ""
+            if ckey == "trap_235_hlnpcm":
+                print(
+                    f"  {alias:<20} ({ckey}) @({bx:2d},{by:2d}) SLEEPING_STATUE [入梦雕像(7SP，攻击唤醒+5费用+部署上限1)]"
+                )
+                continue
             is_friendly = ckey == "trap_237_hlnpcb" or (
                 ask.get("skillType") == "MANUAL" and "伤害" not in desc_txt
             )

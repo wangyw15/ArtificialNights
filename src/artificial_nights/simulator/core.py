@@ -11,8 +11,9 @@ Step 3 通用离散时间战斗仿真引擎与严格 MAA SkillDaemon 执行器�
   最小增量行为覆写；其余干员及未覆写技能自动走通用数据驱动引擎。
 - 直接解析标准 MAA 作业 JSON，严格模拟 SkillDaemon 盲开（skill_usage=1 满费即开 + click_delay）
   以及操作延迟（action_lag）与寻路平局分歧（prefer_right）。
-- 支持 Sniping/AddBullet 狙击装弹、按 name/location 撤退、疗愈师技能期治疗及
-  “冰淇淋机”回技力/夺取爆发，均从原始技能与装置数据解析。
+- 支持 Sniping/AddBullet 狙击装弹（含延迟锁定期与周期性装填尝试）、按 name/location 撤退、疗愈师技能期治疗、
+  “冰淇淋机”回技力/夺取爆发、入梦砖与圣徒像扮演者唤醒（回费/部署上限成长）、干员自带召唤物 token 部署与自动刷新、
+  隐匿/反隐与 hiddenGroup 难度过滤、ReduceCost 费用上限光环、敌方屏障（barrier_hp）等，均从原始技能与装置数据解析。
 - 支持 enemy_modifier 回调、stat_overrides、tick_hook 与 OperatorHook.register 扩展。
 """
 
@@ -21,6 +22,7 @@ import json
 import math
 import os
 from collections import deque
+from pathlib import Path
 
 try:
     from artificial_nights.data import (
@@ -37,6 +39,7 @@ try:
     from artificial_nights.user import (
         DEFAULT_OPS_FULL_PATH,
         load_ops_db_with_const,
+        load_ops_full_data,
     )
     from artificial_nights.user import (
         load_ops_db as load_ops_db,
@@ -57,6 +60,7 @@ except ImportError:
     from user import (
         DEFAULT_OPS_FULL_PATH,
         load_ops_db_with_const,
+        load_ops_full_data,
     )
     from user import (
         load_ops_db as load_ops_db,
@@ -97,6 +101,145 @@ _is_rhodes_island = is_rhodes_island
 _bb_lookup = bb_lookup
 _op_talent_bb = op_talent_bb
 _op_has_talent_key = op_has_talent_key
+
+
+class _EnemyDict(dict):
+    """敌方单位字典：hp 下降时优先用敌方屏障 barrier_hp 吸收（近似覆盖物理/法术伤害）。"""
+
+    def __setitem__(self, key, value):
+        if key == "hp" and isinstance(value, (int, float)):
+            bar = dict.get(self, "barrier_hp", 0.0)
+            if bar > 0.0:
+                old = dict.get(self, "hp", value)
+                lost = old - value
+                if lost > 0.0:
+                    absorbed = min(bar, lost)
+                    dict.__setitem__(self, "barrier_hp", bar - absorbed)
+                    value = value + absorbed
+        super().__setitem__(key, value)
+
+
+def _op_targetable(e):
+    """干员主动索敌可选中判定（隐匿单位未被阻挡且未被反隐时不可被选中）。"""
+    return not (
+        e.get("invisible")
+        and e.get("blocked_by") is None
+        and not e.get("_revealed_now")
+    )
+
+
+def _target_sort_key(e):
+    return (-float(e.get("taunt_level", 0.0) or 0.0), e["rem_dist"])
+
+
+def _sk_bb_number(enemy_info, prefab, key, default):
+    for sk in enemy_info.get("skills") or []:
+        if sk.get("prefabKey") == prefab:
+            for bb in sk.get("blackboard") or []:
+                if bb.get("key") == key and bb.get("value") is not None:
+                    return float(bb["value"])
+    return default
+
+
+def _interp_kf(kfs, level, field):
+    if not kfs:
+        return 0.0
+    lo, hi = kfs[0], kfs[-1]
+    for kf in kfs:
+        if int(kf.get("level", 1)) <= level:
+            lo = kf
+        if int(kf.get("level", 1)) >= level:
+            hi = kf
+            break
+    l0, l1 = int(lo.get("level", 1)), int(hi.get("level", 1))
+    v0 = float((lo.get("data") or {}).get(field, 0.0) or 0.0)
+    v1 = float((hi.get("data") or {}).get(field, v0) or v0)
+    t = 0.0 if l1 <= l0 else max(0.0, min(1.0, (level - l0) / (l1 - l0)))
+    return v0 + (v1 - v0) * t
+
+
+_SUMMON_TOK_CACHE = {"mtime": None, "data": {}}
+
+
+def _get_summon_tokens_cached():
+    """从 user/owned_operators_full.json 的 tokens 解析战术家等干员自带召唤物（可部署于 Deploy）。"""
+    path = Path(DEFAULT_OPS_FULL_PATH)
+    mtime = path.stat().st_mtime if path.exists() else None
+    if _SUMMON_TOK_CACHE["mtime"] == mtime:
+        return _SUMMON_TOK_CACHE["data"]
+    out = {}
+    if path.exists():
+        data = load_ops_full_data(path)
+        ops_by_id = {
+            op["id"]: op
+            for op in (data.get("operators") or [])
+            if isinstance(op, dict) and op.get("id")
+        }
+        for tk_id, tinfo in (data.get("tokens") or {}).items():
+            if not isinstance(tinfo, dict):
+                continue
+            tname = tinfo.get("name")
+            phases = tinfo.get("phases") or []
+            if not tname or not phases:
+                continue
+            owner_id = tinfo.get("owner_id")
+            if not owner_id:
+                for oid, op in ops_by_id.items():
+                    if tk_id in (op.get("displayTokenDict") or {}):
+                        owner_id = oid
+                        break
+            owner = ops_by_id.get(owner_id) or {}
+            elite = min(int(owner.get("elite", 0) or 0), len(phases) - 1)
+            level = int(owner.get("level", 1) or 1)
+            kfs = phases[elite].get("kfs") or []
+            if not kfs:
+                continue
+            hp = _interp_kf(kfs, level, "maxHp")
+            df = _interp_kf(kfs, level, "def")
+            atk = _interp_kf(kfs, level, "atk")
+            blk = int(round(_interp_kf(kfs, level, "blockCnt")))
+            cost = _interp_kf(kfs, level, "cost")
+            res = _interp_kf(kfs, level, "magicResistance")
+            bat = _interp_kf(kfs, level, "baseAttackTime") or 1.0
+            pos_req = tinfo.get("build_position")
+            if pos_req not in ("MELEE", "RANGED"):
+                pos_req = (
+                    "MELEE" if (blk > 0 or tinfo.get("position") == "ALL") else "MELEE"
+                )
+            rg = phases[elite].get("rangeGrids") or [[0, 0]]
+            auto_rev = float(tinfo.get("auto_revive_time") or 0.0)
+            out[tname] = {
+                "id": tk_id,
+                "key": tk_id,
+                "name": tname,
+                "profession": "TOKEN",
+                "subProfessionId": "notchar2",
+                "position": pos_req,
+                "elite": elite,
+                "level": level,
+                "potential": 1,
+                "instant_consume": False,
+                "is_summon_token": True,
+                "owner_char_id": owner_id,
+                "auto_revive_time": auto_rev,
+                "stats": {
+                    "maxHp": hp or 100.0,
+                    "atk": atk,
+                    "def": df,
+                    "magicResistance": res,
+                    "cost": max(0.0, cost),
+                    "blockCnt": max(0, blk),
+                    "baseAttackTime": bat,
+                    "attackSpeed": 100.0,
+                    "respawnTime": 70.0,
+                },
+                "rangeGrids": rg,
+                "talents": [],
+                "skills": [],
+            }
+    _SUMMON_TOK_CACHE["mtime"] = mtime
+    _SUMMON_TOK_CACHE["data"] = out
+    return out
 
 
 class StageContext:
@@ -172,6 +315,7 @@ class StageContext:
             for y in range(self.rows)
             for x in range(self.cols)
             if self.tiles[self.grid[y][x]].get("passableMask") == "ALL"
+            and self.tiles[self.grid[y][x]].get("tileKey") != "tile_hole"
         }
         self.healing_tiles = {}
         self.infection_tiles = {}
@@ -215,6 +359,8 @@ class StageContext:
             "enemy_replacements": {},
             "enemy_stat_runes": [],
             "enemy_talent_bb_muls": [],
+            "enabled_hidden_groups": set(),
+            "invisible_enemies": set(),
         }
         for rn in self.lv.get("runes") or []:
             if not isinstance(rn, dict):
@@ -242,6 +388,13 @@ class StageContext:
                 info["cost_inc_time"] /= bb_val["scale"]
             elif rk == "cbuff_max_cost" and "max_cost" in bb_val:
                 info["max_cost"] = bb_val["max_cost"]
+            elif rk == "level_hidden_group_enable":
+                gkey = bb_str.get("key") or ""
+                if gkey:
+                    info["enabled_hidden_groups"].add(gkey)
+            elif rk == "enemy_dynamic_ability_new":
+                if bb_str.get("key") == "invisible" and bb_str.get("enemy"):
+                    info["invisible_enemies"].add(bb_str["enemy"])
             elif rk == "char_skill_cd_mul" and "scale" in bb_val:
                 sc = bb_val["scale"]
                 targets = (
@@ -422,6 +575,13 @@ class StageContext:
                 frag_end = t_frag
                 w_frag_end = w_rel
                 for act in frag.get("actions", []):
+                    hg = act.get("hiddenGroup")
+                    if hg and auto_enemy_runes:
+                        hgs = hg if isinstance(hg, list) else [hg]
+                        if not all(
+                            g in rune_info["enabled_hidden_groups"] for g in hgs
+                        ):
+                            continue
                     cnt = int(act.get("count", 1))
                     pre = float(act.get("preDelay", 0.0))
                     itv = float(act.get("interval", 0.0))
@@ -639,284 +799,377 @@ class StageContext:
                     dont_block = bool(act.get("dontBlockWave", False))
                     for c in range(cnt):
                         ts = t_frag + pre + c * itv
-                        e = {
-                            "id": eid,
-                            "key": k,
-                            "name": b["name"],
-                            "t_spawn": ts,
-                            "wave_idx": w_idx,
-                            "wave_rel_t": w_rel + pre + c * itv,
-                            "dont_block_wave": dont_block,
-                            "levelType": b.get("levelType"),
-                            "motion": b.get("motion") or motion,
-                            "x": float(sp[0]),
-                            "y": float(sp[1]),
-                            "end": ep,
-                            "segs": segs,
-                            "seg_i": 0,
-                            "seg_prog": 0.0,
-                            "rem_dist": float(total_dist),
-                            "hp": e_max_hp,
-                            "max_hp": e_max_hp,
-                            "atk": e_atk,
-                            "def": e_def,
-                            "res": e_res,
-                            "spd": e_spd,
-                            "bat": e_bat,
-                            "mass": e_mass,
-                            "regen": e_regen,
-                            "drain": drain,
-                            "lp": int(b.get("lifePointReduce", 1)),
-                            "count_in_total": not bool(b.get("notCountInTotal", False)),
-                            "ranged": (b.get("applyWay") == "RANGED")
-                            and (bomb_cfg is None),
-                            "range_r": float(b.get("rangeRadius") or 0.0),
-                            "dmg_type": dmg_type,
-                            "death_boom_cfg": death_boom_cfg,
-                            "frozen_atk_scale": frozen_atk_scale,
-                            "cold_attack_cfg": cold_attack_cfg,
-                            "bomb_cfg": bomb_cfg,
-                            "seal_tile_on_death": seal_tile_on_death,
-                            "stop_cost_cfg": next(
-                                (
+                        circle_shield_cfg = (
+                            {
+                                "radius": float(
+                                    tb_map.get("CircleShield.range_radius", 2.5) or 2.5
+                                ),
+                                "interval": max(
+                                    0.2,
+                                    float(
+                                        tb_map.get("CircleShield.interval", 1.0) or 1.0
+                                    ),
+                                ),
+                                "add_rate": float(
+                                    tb_map.get("CircleShield.shield_add_rate", 0.02)
+                                    or 0.02
+                                ),
+                                "max_rate": float(
+                                    tb_map.get("CircleShield.shield_max_rate", 0.5)
+                                    or 0.5
+                                ),
+                            }
+                            if "CircleShield.shield_add_rate" in tb_map
+                            else None
+                        )
+                        e = _EnemyDict(
+                            {
+                                "id": eid,
+                                "key": k,
+                                "name": b["name"],
+                                "t_spawn": ts,
+                                "wave_idx": w_idx,
+                                "wave_rel_t": w_rel + pre + c * itv,
+                                "dont_block_wave": dont_block,
+                                "levelType": b.get("levelType"),
+                                "motion": b.get("motion") or motion,
+                                "x": float(sp[0]),
+                                "y": float(sp[1]),
+                                "end": ep,
+                                "segs": segs,
+                                "seg_i": 0,
+                                "seg_prog": 0.0,
+                                "rem_dist": float(total_dist),
+                                "hp": e_max_hp,
+                                "max_hp": e_max_hp,
+                                "atk": e_atk,
+                                "def": e_def,
+                                "res": e_res,
+                                "spd": e_spd,
+                                "bat": e_bat,
+                                "mass": e_mass,
+                                "regen": e_regen,
+                                "drain": drain,
+                                "lp": int(b.get("lifePointReduce", 1)),
+                                "count_in_total": not bool(
+                                    b.get("notCountInTotal", False)
+                                ),
+                                "ranged": (b.get("applyWay") == "RANGED")
+                                and (bomb_cfg is None),
+                                "range_r": float(b.get("rangeRadius") or 0.0),
+                                "dmg_type": dmg_type,
+                                "death_boom_cfg": death_boom_cfg,
+                                "frozen_atk_scale": frozen_atk_scale,
+                                "cold_attack_cfg": cold_attack_cfg,
+                                "bomb_cfg": bomb_cfg,
+                                "seal_tile_on_death": seal_tile_on_death,
+                                "stop_cost_cfg": next(
                                     (
-                                        float(sk.get("initCooldown") or 5.0),
-                                        float(
-                                            next(
-                                                (
-                                                    bb.get("value", 30.0)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key")
-                                                    == "projectile_life_time"
-                                                ),
-                                                30.0,
-                                            )
-                                        ),
-                                    )
-                                    for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey") == "StopCost"
+                                        (
+                                            float(sk.get("initCooldown") or 5.0),
+                                            float(
+                                                next(
+                                                    (
+                                                        bb.get("value", 30.0)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key")
+                                                        == "projectile_life_time"
+                                                    ),
+                                                    30.0,
+                                                )
+                                            ),
+                                        )
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey") == "StopCost"
+                                    ),
+                                    None,
                                 ),
-                                None,
-                            ),
-                            "stop_cost_used": False,
-                            "card_boom_cfg": next(
-                                (
+                                "stop_cost_used": False,
+                                "card_boom_cfg": next(
                                     (
-                                        float(sk.get("initCooldown") or 5.0),
+                                        (
+                                            float(sk.get("initCooldown") or 5.0),
+                                            float(
+                                                next(
+                                                    (
+                                                        bb.get("value", 20.0)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key") == "duration"
+                                                    ),
+                                                    20.0,
+                                                )
+                                            ),
+                                        )
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey") == "CardBoom"
+                                    ),
+                                    None,
+                                ),
+                                "card_boom_used": False,
+                                "alive": False,
+                                "hidden": False,
+                                "dead": False,
+                                "leaked": False,
+                                "blocked_by": None,
+                                "sniping_cfg": next(
+                                    (
+                                        {
+                                            "init_cd": float(
+                                                sk.get("initCooldown", 5.0) or 5.0
+                                            ),
+                                            "trigger_interval": float(
+                                                tb_map.get(
+                                                    "AddBulletTrigger.interval", 8.0
+                                                )
+                                                or 8.0
+                                            ),
+                                            "reload": float(
+                                                next(
+                                                    (
+                                                        bb.get("value", 10.0)
+                                                        for bb in (
+                                                            reload_sk.get("blackboard")
+                                                            or []
+                                                        )
+                                                        if bb.get("key") == "duration"
+                                                    ),
+                                                    10.0,
+                                                )
+                                            ),
+                                        }
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey") == "Sniping"
+                                        for reload_sk in (b.get("skills") or [])
+                                        if reload_sk.get("prefabKey") == "AddBullet"
+                                    ),
+                                    None,
+                                ),
+                                "sniping_reload_t": 0.0,
+                                "snipe_state": None,
+                                "taunt_level": float(at.get("tauntLevel", 0.0) or 0.0),
+                                "barrier_hp": 0.0,
+                                "invisible": False,
+                                "reduce_cost_max": float(
+                                    tb_map.get("ReduceCost.max_cost", 0.0) or 0.0
+                                ),
+                                "dp_steal": max(
+                                    [0.0]
+                                    + [
+                                        abs(float(bb.get("value", 0.0) or 0.0))
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey")
+                                        in ("CostMeleeAttack", "CostRangedAttack")
+                                        for bb in (sk.get("blackboard") or [])
+                                        if bb.get("key") == "cost"
+                                        and float(bb.get("value") or 0.0) < 0
+                                    ]
+                                ),
+                                "prioritize_statues": (
+                                    "优先攻击圣" in abil_txt
+                                    or str(k).startswith("enemy_1337_bhrknf")
+                                ),
+                                "no_air_attack": any(
+                                    sk.get("prefabKey") == "Sniping"
+                                    for sk in (b.get("skills") or [])
+                                )
+                                or ("不可对空" in abil_txt),
+                                "circle_shield_cfg": circle_shield_cfg,
+                                "shield_cd": float(
+                                    (circle_shield_cfg or {}).get("interval", 1.0)
+                                ),
+                                "trap_damage": tb_map.get(
+                                    "shottrap.attack@trapdamage", 0.0
+                                ),
+                                "atk_cd": 0.0,
+                                "res_debuff_t": 0.0,
+                                "res_debuff_val": 0.0,
+                                "cold_t": 0.0,
+                                "freeze_t": 0.0,
+                                "sluggish_t": 0.0,
+                                "stun_t": 0.0,
+                                "levitate_t": 0.0,
+                                "wanted_t": 0.0,
+                                "wanted": False,
+                                "last_snow_tile": None,
+                                "invincible_t": invincible_dur,
+                                "unblockable": unblockable,
+                                "splash_r": splash_r,
+                                "multi_target": multi_target,
+                                "atk_mul_next": 1.0,
+                                "beam_cfg": next(
+                                    (
+                                        {
+                                            "cd": float(
+                                                sk.get("cooldown", 10.0) or 10.0
+                                            ),
+                                            "init_cd": float(
+                                                sk.get("initCooldown", 0.0) or 0.0
+                                            ),
+                                            "dur": float(
+                                                next(
+                                                    (
+                                                        bb.get("value", 8.0)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key")
+                                                        == "hit_duration"
+                                                    ),
+                                                    8.0,
+                                                )
+                                            ),
+                                            "atk_scale": float(
+                                                next(
+                                                    (
+                                                        bb.get("value", 0.5)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key") == "atk_scale"
+                                                    ),
+                                                    0.5,
+                                                )
+                                            ),
+                                            "sp_delta": float(
+                                                next(
+                                                    (
+                                                        bb.get("value", -3.0)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key") == "sp"
+                                                    ),
+                                                    -3.0,
+                                                )
+                                            ),
+                                        }
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey") == "DamageOrSp"
+                                    ),
+                                    None,
+                                ),
+                                "beam_cd": 0.0,
+                                "beam_t": 0.0,
+                                "beam_tick": 0.0,
+                                "beam_tgt": None,
+                                "enhance_cfg": next(
+                                    (
+                                        {
+                                            "interval": float(
+                                                tb_map.get("SkillTrigger.interval", 6.0)
+                                            ),
+                                            "ammo": int(
+                                                (b.get("spData") or {}).get("initSp", 5)
+                                                or 5
+                                            ),
+                                            "atk_add": float(
+                                                next(
+                                                    (
+                                                        bb.get("value", 0.2)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key") == "atk_add"
+                                                    ),
+                                                    0.2,
+                                                )
+                                            ),
+                                            "spd_add": float(
+                                                next(
+                                                    (
+                                                        bb.get("value", 0.2)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key")
+                                                        == "move_speed_add"
+                                                    ),
+                                                    0.2,
+                                                )
+                                            ),
+                                            "base_atk": e_atk,
+                                            "base_spd": e_spd,
+                                        }
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey") == "ForeverEnhance"
+                                    ),
+                                    None,
+                                ),
+                                "enhance_timer": 0.0,
+                                "enhance_stacks": 0,
+                                "ice_shield_cfg": next(
+                                    (
+                                        {
+                                            "cd": float(
+                                                sk.get("cooldown", 35.0) or 35.0
+                                            ),
+                                            "init_cd": float(
+                                                sk.get(
+                                                    "initCooldown",
+                                                    sk.get("cooldown", 35.0),
+                                                )
+                                                or 35.0
+                                            ),
+                                            "max_cnt": int(
+                                                next(
+                                                    (
+                                                        bb.get("value", 2)
+                                                        for bb in (
+                                                            sk.get("blackboard") or []
+                                                        )
+                                                        if bb.get("key") == "max_cnt"
+                                                    ),
+                                                    2,
+                                                )
+                                            ),
+                                        }
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey")
+                                        in ("IceShield", "IceShield[Reborn]")
+                                    ),
+                                    None,
+                                ),
+                                "ice_shield_cd": next(
+                                    (
                                         float(
-                                            next(
-                                                (
-                                                    bb.get("value", 20.0)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key") == "duration"
-                                                ),
-                                                20.0,
-                                            )
-                                        ),
-                                    )
-                                    for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey") == "CardBoom"
-                                ),
-                                None,
-                            ),
-                            "card_boom_used": False,
-                            "alive": False,
-                            "hidden": False,
-                            "dead": False,
-                            "leaked": False,
-                            "blocked_by": None,
-                            "sniping_cfg": next(
-                                (
-                                    {
-                                        "init_cd": float(
-                                            sk.get("initCooldown", 5.0) or 5.0
-                                        ),
-                                        "reload": float(
-                                            next(
-                                                (
-                                                    bb.get("value", 10.0)
-                                                    for bb in (
-                                                        reload_sk.get("blackboard")
-                                                        or []
-                                                    )
-                                                    if bb.get("key") == "duration"
-                                                ),
-                                                10.0,
-                                            )
-                                        ),
-                                    }
-                                    for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey") == "Sniping"
-                                    for reload_sk in (b.get("skills") or [])
-                                    if reload_sk.get("prefabKey") == "AddBullet"
-                                ),
-                                None,
-                            ),
-                            "sniping_reload_t": 0.0,
-                            "trap_damage": tb_map.get(
-                                "shottrap.attack@trapdamage", 0.0
-                            ),
-                            "atk_cd": 0.0,
-                            "res_debuff_t": 0.0,
-                            "res_debuff_val": 0.0,
-                            "cold_t": 0.0,
-                            "freeze_t": 0.0,
-                            "sluggish_t": 0.0,
-                            "stun_t": 0.0,
-                            "levitate_t": 0.0,
-                            "wanted_t": 0.0,
-                            "wanted": False,
-                            "last_snow_tile": None,
-                            "invincible_t": invincible_dur,
-                            "unblockable": unblockable,
-                            "splash_r": splash_r,
-                            "multi_target": multi_target,
-                            "atk_mul_next": 1.0,
-                            "beam_cfg": next(
-                                (
-                                    {
-                                        "cd": float(sk.get("cooldown", 10.0) or 10.0),
-                                        "init_cd": float(
-                                            sk.get("initCooldown", 0.0) or 0.0
-                                        ),
-                                        "dur": float(
-                                            next(
-                                                (
-                                                    bb.get("value", 8.0)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key") == "hit_duration"
-                                                ),
-                                                8.0,
-                                            )
-                                        ),
-                                        "atk_scale": float(
-                                            next(
-                                                (
-                                                    bb.get("value", 0.5)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key") == "atk_scale"
-                                                ),
-                                                0.5,
-                                            )
-                                        ),
-                                        "sp_delta": float(
-                                            next(
-                                                (
-                                                    bb.get("value", -3.0)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key") == "sp"
-                                                ),
-                                                -3.0,
-                                            )
-                                        ),
-                                    }
-                                    for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey") == "DamageOrSp"
-                                ),
-                                None,
-                            ),
-                            "beam_cd": 0.0,
-                            "beam_t": 0.0,
-                            "beam_tick": 0.0,
-                            "beam_tgt": None,
-                            "enhance_cfg": next(
-                                (
-                                    {
-                                        "interval": float(
-                                            tb_map.get("SkillTrigger.interval", 6.0)
-                                        ),
-                                        "ammo": int(
-                                            (b.get("spData") or {}).get("initSp", 5)
-                                            or 5
-                                        ),
-                                        "atk_add": float(
-                                            next(
-                                                (
-                                                    bb.get("value", 0.2)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key") == "atk_add"
-                                                ),
-                                                0.2,
-                                            )
-                                        ),
-                                        "spd_add": float(
-                                            next(
-                                                (
-                                                    bb.get("value", 0.2)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key") == "move_speed_add"
-                                                ),
-                                                0.2,
-                                            )
-                                        ),
-                                        "base_atk": e_atk,
-                                        "base_spd": e_spd,
-                                    }
-                                    for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey") == "ForeverEnhance"
-                                ),
-                                None,
-                            ),
-                            "enhance_timer": 0.0,
-                            "enhance_stacks": 0,
-                            "ice_shield_cfg": next(
-                                (
-                                    {
-                                        "cd": float(sk.get("cooldown", 35.0) or 35.0),
-                                        "init_cd": float(
                                             sk.get(
                                                 "initCooldown", sk.get("cooldown", 35.0)
                                             )
                                             or 35.0
-                                        ),
-                                        "max_cnt": int(
-                                            next(
-                                                (
-                                                    bb.get("value", 2)
-                                                    for bb in (
-                                                        sk.get("blackboard") or []
-                                                    )
-                                                    if bb.get("key") == "max_cnt"
-                                                ),
-                                                2,
-                                            )
-                                        ),
-                                    }
-                                    for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey")
-                                    in ("IceShield", "IceShield[Reborn]")
+                                        )
+                                        for sk in (b.get("skills") or [])
+                                        if sk.get("prefabKey")
+                                        in ("IceShield", "IceShield[Reborn]")
+                                    ),
+                                    0.0,
                                 ),
-                                None,
-                            ),
-                            "ice_shield_cd": next(
-                                (
-                                    float(
-                                        sk.get("initCooldown", sk.get("cooldown", 35.0))
-                                        or 35.0
-                                    )
-                                    for sk in (b.get("skills") or [])
-                                    if sk.get("prefabKey")
-                                    in ("IceShield", "IceShield[Reborn]")
-                                ),
-                                0.0,
-                            ),
-                        }
+                            }
+                        )
                         if e["sniping_cfg"] is not None:
                             e["atk_cd"] = e["sniping_cfg"]["init_cd"]
+                            e["snipe_state"] = {
+                                "ammo": int(
+                                    (b.get("spData") or {}).get("initSp", 1) or 1
+                                ),
+                                "since_fire": 99.0,
+                                "talent_t": float(
+                                    tb_map.get("AddBulletTrigger.interval", 8.0) or 8.0
+                                ),
+                                "lockout": _sk_bb_number(
+                                    b, "Sniping", "delay_add_bullet", 4.0
+                                ),
+                                "load_rem": 0.0,
+                            }
+                        if auto_enemy_runes and k in rune_info["invisible_enemies"]:
+                            e["invisible"] = True
+                        if e["circle_shield_cfg"] is not None:
+                            e["unblockable"] = True
+                            e["no_air_attack"] = True
+                            e["taunt_level"] = min(e["taunt_level"], -1.0)
                         if bomb_cfg is not None:
                             e["_native_bomb"] = True
                             e["_bomb_cd"] = bomb_cfg["init_cd"]
@@ -1015,6 +1268,9 @@ class _SimRuntime:
         self.visible_enemies = []
         self.snow_layers = {}
         self.snow_timer = 0.0
+        self.snow_origin_tiles = set()
+        self.add_dp = None
+        self.create_temp_blocker = None
         self.t = 0.0
         self.dt = 0.1
 
@@ -1120,6 +1376,18 @@ class OperatorInstance:
         self.blind_delay = 0.0
         self.dream_sleeping = (self.x, self.y) in ctx.sleep_tiles
         self.dream_sp = 0.0
+        self.is_summon_token = (
+            bool(self.data.get("is_summon_token", False)) or self.profession == "TOKEN"
+        )
+        self.auto_revive_time = float(self.data.get("auto_revive_time", 0.0) or 0.0)
+        self.is_temp_blocker = bool(self.data.get("is_temp_blocker", False))
+        self._revive_at = None
+        self._base_def0 = self.base_def
+        self._base_blk0 = self.base_block
+        self.bubble_protect = 0.0
+        self.bubble_src = None
+        self.bubble_atk_snapshot = 0.0
+        self.bubble_break_t = -1.0
         self.bearer_heal_t = 0.0
 
         self.sk = sp["sk"]
@@ -1503,8 +1771,18 @@ class OperatorInstance:
             self.barrier_hp -= abs_d
             dmg -= abs_d
 
+        if self.bubble_protect > 0 and attacker is not None:
+            dmg *= max(0.0, 1.0 - min(0.95, self.bubble_protect))
+        hp_before_hit = self.hp
         self.hp -= dmg
         self.hits_taken += 1
+        if (
+            self.bubble_protect > 0
+            and self.bubble_break_t < 0
+            and attacker is not None
+            and (hp_before_hit - self.hp) > 0.0
+        ):
+            self.bubble_break_t = 0.5
 
         if self.sp_type == "INCREASE_WHEN_TAKEN_DAMAGE" and not self.sk_active:
             self.sp = min(self.sp_cost, self.sp + 1.0)
@@ -1604,8 +1882,11 @@ def run_sim(
     """
     ops_db = _apply_stat_overrides(ctx.ops_db, stat_overrides)
     stage_tokens = getattr(ctx, "stage_tokens", None) or {}
-    if stage_tokens:
+    summon_tokens = _get_summon_tokens_cached()
+    if stage_tokens or summon_tokens:
         ops_db = dict(ops_db)
+        for tname, tentry in summon_tokens.items():
+            ops_db[tname] = tentry
         for tname, tentry in stage_tokens.items():
             if tname not in ops_db:
                 ops_db[tname] = tentry
@@ -1643,6 +1924,9 @@ def run_sim(
     for tname in stage_tokens:
         if tname not in oper_cfg:
             oper_cfg[tname] = (1, 0)
+    for tname in summon_tokens:
+        if tname not in oper_cfg:
+            oper_cfg[tname] = (1, 0)
 
     char_limit = (
         char_limit_override if char_limit_override is not None else ctx.char_limit
@@ -1654,6 +1938,7 @@ def run_sim(
         rune_info["cost_inc_time"] if auto_global_runes else float(ctx.cost_inc_time)
     )
     eff_max_cost = rune_info["max_cost"] if auto_global_runes else 99.0
+    cur_max_cost = eff_max_cost
     eff_max_life = rune_info["max_life"] if auto_global_runes else int(ctx.max_life)
     forbidden_tiles = rune_info["forbidden_tiles"]
 
@@ -1678,7 +1963,7 @@ def run_sim(
     action_log = []
 
     t = 0.0
-    total_enemies = len(spawns)
+    total_enemies = sum(1 for e in spawns if e.get("count_in_total", True))
     hook_state = {"extra": {}}
 
     # Dynamically configure predefined map devices (Originium Ice Crystals, Caretakers, etc.) from stage_meta + runes
@@ -1853,6 +2138,40 @@ def run_sim(
                             be["blocked_by"] = None
                         aop.blocked = []
 
+    dream_statues = []
+    for inst in ctx.token_insts:
+        if inst.get("hidden") or inst.get("key") != "trap_235_hlnpcm":
+            continue
+        unit = inst.get("unit") or {}
+        cost_b, lim_b = 5.0, 1.0
+        for tal in unit.get("talents") or []:
+            if tal.get("prefabKey") == "Bonus" or "苏醒" in str(tal.get("name") or ""):
+                for bb in tal.get("blackboard") or []:
+                    if bb.get("value") is None:
+                        continue
+                    if bb.get("key") == "cost":
+                        cost_b = float(bb["value"])
+                    elif bb.get("key") == "value":
+                        lim_b = int(round(float(bb["value"])))
+        sp_d = (ctx.edb.get("enemy_10092_hlslp_1") or {}).get("spData") or {}
+        dream_statues.append(
+            {
+                "x": float(inst["pos"][0]),
+                "y": float(inst["pos"][1]),
+                "sp": 0.0,
+                "max_sp": float(sp_d.get("maxSp") or 7.0),
+                "inc_sp": float(
+                    sp_d.get("increment") if sp_d.get("increment") is not None else 0.0
+                ),
+                "woken": False,
+                "grant_t": None,
+                "exit_t": None,
+                "granted": False,
+                "gone": False,
+                "cost_bonus": cost_b,
+                "limit_bonus": lim_b,
+            }
+        )
     cost_lock_until = -1.0
     card_boom_locks = {}
     weak_nodes = []  # (x, y, activate_t): PRTS 弱化节点 CD 加载完成后默认由 PRTS 激活，削弱周围 8 格我方双抗
@@ -1886,7 +2205,72 @@ def run_sim(
 
     sim_rt = _SimRuntime(ctx, strict_kalts2_no_splash, _heal_ally)
 
+    def _add_dp(amt):
+        nonlocal dp
+        dp = min(cur_max_cost, max(0.0, dp + amt))
+
+    def _create_temp_blocker(pos, kind, owner_op):
+        # 圣聆初雪 S2 的「保护目标（冻结状态）」token_10058_sbell2_icetgt（数据来自 character_table）
+        tname = "保护目标（冻结状态）"
+        tdata = {
+            "id": "token_10058_sbell2_icetgt",
+            "name": tname,
+            "profession": "TOKEN",
+            "subProfessionId": "notchar1",
+            "position": "MELEE",
+            "elite": 0,
+            "level": 1,
+            "potential": 1,
+            "is_temp_blocker": True,
+            "stats": {
+                "maxHp": 1000.0,
+                "atk": 0.0,
+                "def": 500.0,
+                "magicResistance": 15.0,
+                "cost": 0.0,
+                "blockCnt": 3,
+                "baseAttackTime": 1.0,
+                "attackSpeed": 100.0,
+                "respawnTime": 70.0,
+            },
+            "rangeGrids": [[0, 0]],
+            "talents": [],
+            "skills": [],
+        }
+        ops_db[tname] = tdata
+        obj = OperatorInstance(
+            ctx,
+            ops_db,
+            tname,
+            tuple(pos),
+            "Right",
+            1,
+            0,
+            skill_lv,
+            0,
+            t,
+            deploy_cost=0.0,
+        )
+        obj.dream_sleeping = False
+        obj.is_temp_blocker = True
+        ops.append(obj)
+        return obj
+
+    sim_rt.add_dp = _add_dp
+    sim_rt.create_temp_blocker = _create_temp_blocker
+
     while t <= max_t:
+        cur_max_cost = max(
+            1.0,
+            eff_max_cost
+            - sum(
+                float(e.get("reduce_cost_max", 0.0) or 0.0)
+                for e in spawns
+                if e.get("alive") and not e.get("dead") and not e.get("leaked")
+            ),
+        )
+        if dp > cur_max_cost:
+            dp = cur_max_cost
         if multi_wave and cur_wave + 1 < num_waves:
             wm = ctx.wave_meta[cur_wave]
             spawn_done_t = wave_start_t[cur_wave] + wm["spawn_end_rel_t"]
@@ -1953,7 +2337,7 @@ def run_sim(
                         )
 
         if eff_cost_inc > 0 and t >= cost_lock_until - 1e-9:
-            dp = min(eff_max_cost, dp + dt / eff_cost_inc)
+            dp = min(cur_max_cost, dp + dt / eff_cost_inc)
 
         # 更新死亡封锁脚下地块机制（如「寒灾回响 / 风雪中的影子」及同类词条敌人）
         for e in spawns:
@@ -1984,7 +2368,7 @@ def run_sim(
                 cond_ok = False
             if atype == "Deploy":
                 nm = a["name"]
-                cur_alive = [o for o in ops if o.alive]
+                cur_alive = [o for o in ops if o.alive and not o.is_temp_blocker]
                 base_cost = _effective_deploy_cost(ops_db[nm], cur_alive, talent_cache)
                 if t < card_boom_locks.get(nm, -1.0) - 1e-9:
                     cond_ok = False
@@ -2032,7 +2416,9 @@ def run_sim(
                 if act_wait_t >= need_wait - 1e-9:
                     if atype == "Deploy":
                         nm = a["name"]
-                        cur_alive = [o for o in ops if o.alive]
+                        cur_alive = [
+                            o for o in ops if o.alive and not o.is_temp_blocker
+                        ]
                         base_cost = _effective_deploy_cost(
                             ops_db[nm], cur_alive, talent_cache
                         )
@@ -2053,6 +2439,14 @@ def run_sim(
                             deploy_cost=base_cost,
                         )
                         ops.append(op)
+                        for aop in list(ops):
+                            if (
+                                aop.alive
+                                and aop is not op
+                                and aop.hook is not None
+                                and not aop.dream_sleeping
+                            ):
+                                aop.hook.on_ally_deploy(aop, op, sim_rt)
                         # 通用部署全体友方治疗天赋（如末药、Lancet-2，仅清醒时触发）
                         if not op.dream_sleeping:
                             gh_scale = op.talent_profile["deploy_global_heal_scale"]
@@ -2098,7 +2492,7 @@ def run_sim(
                                 be["blocked_by"] = None
                             tgt_o.blocked = []
                             refund = math.floor(tgt_o.cost * 0.5)
-                            dp = min(99.0, dp + refund)
+                            dp = min(cur_max_cost, dp + refund)
                             action_log.append(
                                 (
                                     round(t, 1),
@@ -2154,6 +2548,20 @@ def run_sim(
                 else:
                     act_wait_t += dt
 
+        for o in ops:
+            if o.is_summon_token and o.auto_revive_time > 0 and not o.retreated:
+                if not o.alive:
+                    if o._revive_at is None:
+                        o._revive_at = t + o.auto_revive_time
+                    elif t >= o._revive_at - 1e-9:
+                        o.alive = True
+                        o.dead = False
+                        o.hp = o.max_hp
+                        o.sp = 0.0
+                        o.atk_cd = 0.0
+                        o._revive_at = None
+                else:
+                    o._revive_at = None
         alive_ops = [o for o in ops if o.alive]
 
         # Dream sleep tiles & Caretaker traps (dynamically parameterized from stage_meta & enemy_10092_hlslp*)
@@ -2207,7 +2615,9 @@ def run_sim(
         active_enemies = [
             e for e in spawns if e["alive"] and not e["dead"] and not e["leaked"]
         ]
-        visible_enemies = [e for e in active_enemies if not e["hidden"]]
+        visible_enemies = [
+            e for e in active_enemies if not e["hidden"] and _op_targetable(e)
+        ]
         sim_rt.alive_ops = alive_ops
         sim_rt.visible_enemies = visible_enemies
         sim_rt.t = t
@@ -2232,6 +2642,15 @@ def run_sim(
                 o.kalts2_hot_t = max(0.0, o.kalts2_hot_t - dt)
                 o.hp = min(o.max_hp, o.hp + o.kalts2_hot_rate * dt)
 
+            if o.bubble_break_t >= 0:
+                o.bubble_break_t -= dt
+                if o.bubble_break_t <= 0:
+                    o.bubble_break_t = -1.0
+                    bsrc = o.bubble_src
+                    o.bubble_protect = 0.0
+                    o.bubble_src = None
+                    if bsrc is not None and bsrc.alive and bsrc.hook is not None:
+                        bsrc.hook.on_bubble_break(bsrc, o, sim_rt)
             if o.dream_sleeping:
                 continue
 
@@ -2242,7 +2661,7 @@ def run_sim(
             if o.sk_active:
                 # 执旗手持续回费与附带治疗（桃金娘、极境、琴柳等通用）
                 if sp["bearer_dp_total"] > 0 and o.dur > 0:
-                    dp = min(eff_max_cost, dp + (sp["bearer_dp_total"] / o.dur) * dt)
+                    dp = min(cur_max_cost, dp + (sp["bearer_dp_total"] / o.dur) * dt)
                 if sp["bearer_heal_scale"] > 0:
                     o.bearer_heal_t += dt
                     h_itv = max(0.2, float(o.bb.get("interval", 1.0)))
@@ -2289,7 +2708,10 @@ def run_sim(
                                 and (
                                     (not strict_daemon_manual)
                                     or (act_idx >= len(actions))
-                                    or o.profession == "PIONEER"
+                                    or (
+                                        o.profession == "PIONEER"
+                                        and sp.get("bearer_dp_total", 0.0) > 0
+                                    )
                                 )
                             )
                             if sp["instant_dp"] > 0 and can_trigger:
@@ -2300,7 +2722,7 @@ def run_sim(
                                     ready_now = True
                                 if ready_now:
                                     o.blind_delay = 0.0
-                                    dp = min(eff_max_cost, dp + sp["instant_dp"])
+                                    dp = min(cur_max_cost, dp + sp["instant_dp"])
                                     o.sp = 0.0
                                     o.sk_activations += 1
                                     if sp["instant_aoe_dmg"]:
@@ -2348,7 +2770,10 @@ def run_sim(
                                 if (
                                     (not strict_daemon_manual)
                                     or in_daemon
-                                    or o.profession == "PIONEER"
+                                    or (
+                                        o.profession == "PIONEER"
+                                        and sp.get("bearer_dp_total", 0.0) > 0
+                                    )
                                 ):
                                     o.blind_delay += dt
                                     if o.blind_delay >= click_delay - 1e-9:
@@ -2393,7 +2818,28 @@ def run_sim(
 
         # Update enemies
         for e in active_enemies:
-            if e.get("sniping_reload_t", 0.0) > 0:
+            if e.get("snipe_state") is not None:
+                ss = e["snipe_state"]
+                ss["since_fire"] += dt
+                if ss["load_rem"] > 0:
+                    ss["load_rem"] = max(0.0, ss["load_rem"] - dt)
+                    if ss["load_rem"] <= 1e-9:
+                        ss["ammo"] = 1
+                ss["talent_t"] -= dt
+                if ss["talent_t"] <= 1e-9:
+                    ss["talent_t"] += max(
+                        0.5, float(e["sniping_cfg"].get("trigger_interval", 8.0) or 8.0)
+                    )
+                    if (
+                        ss["ammo"] <= 0
+                        and ss["load_rem"] <= 0
+                        and ss["since_fire"] >= ss["lockout"] - 1e-9
+                    ):
+                        ss["load_rem"] = float(
+                            e["sniping_cfg"].get("reload", 10.0) or 10.0
+                        )
+                e["sniping_reload_t"] = ss["load_rem"]
+            elif e.get("sniping_reload_t", 0.0) > 0:
                 e["sniping_reload_t"] = max(0.0, e["sniping_reload_t"] - dt)
             if e["invincible_t"] > 0:
                 e["invincible_t"] = max(0.0, e["invincible_t"] - dt)
@@ -2424,9 +2870,9 @@ def run_sim(
                         if e in e["blocked_by"].blocked:
                             e["blocked_by"].blocked.remove(e)
                         e["blocked_by"] = None
-                    kills += 1
+                    kills += 1 if e.get("count_in_total", True) else 0
                     if ctx.kill_to_add_cost > 0:
-                        dp = min(eff_max_cost, dp + ctx.kill_to_add_cost)
+                        dp = min(cur_max_cost, dp + ctx.kill_to_add_cost)
                     _on_enemy_killed(e, alive_ops, t)
                     continue
 
@@ -2466,7 +2912,11 @@ def run_sim(
                 and e["freeze_t"] <= 0
                 and e["levitate_t"] <= 0
                 and e.get("beam_t", 0.0) <= 0
+                and e.get("spd", 1.0) > 0
                 and e.get("sniping_reload_t", 0.0) <= 0
+                and not (
+                    e.get("snipe_state") is not None and e["snipe_state"]["ammo"] <= 0
+                )
             ):
                 spd_mul = 1.0
                 for o in alive_ops:
@@ -2515,8 +2965,9 @@ def run_sim(
                 if e["seg_i"] >= len(e["segs"]):
                     e["leaked"] = True
                     e["alive"] = False
-                    leaks += 1
-                    life -= e["lp"]
+                    if e.get("count_in_total", True):
+                        leaks += 1
+                        life -= e["lp"]
                     leaked_list.append(
                         (round(t, 1), e["name"], e["end"], round(e["hp"], 1))
                     )
@@ -2539,8 +2990,89 @@ def run_sim(
                         e["bat"] = e["bat"] / (1.0 + inf["attack_speed"] / 100.0)
                         e["drain"] = e.get("drain", 0.0) + inf["damage"]
 
+        for st in dream_statues:
+            if st["gone"]:
+                continue
+            if not st["woken"]:
+                if st["inc_sp"] > 0:
+                    st["sp"] = min(st["max_sp"], st["sp"] + st["inc_sp"] * dt)
+                if st["sp"] >= st["max_sp"] - 1e-9:
+                    st["woken"] = True
+                    st["grant_t"] = t + 0.53
+                    st["exit_t"] = t + 1.03
+            else:
+                if (
+                    not st["granted"]
+                    and st["grant_t"] is not None
+                    and t >= st["grant_t"] - 1e-9
+                ):
+                    dp = min(cur_max_cost, dp + st["cost_bonus"])
+                    char_limit += st["limit_bonus"]
+                    st["granted"] = True
+                    action_log.append(
+                        (
+                            round(t, 1),
+                            f"Statue({st['x']},{st['y']}) awake: dp+{st['cost_bonus']:.0f}->{dp:.1f}, limit+{st['limit_bonus']}->{char_limit}",
+                        )
+                    )
+                if st["exit_t"] is not None and t >= st["exit_t"] - 1e-9:
+                    st["gone"] = True
+
+        for caster in active_enemies:
+            csc = caster.get("circle_shield_cfg")
+            if not csc or not caster.get("alive") or caster.get("dead"):
+                continue
+            caster["shield_cd"] -= dt
+            guard_sh = 0
+            while caster["shield_cd"] <= 1e-9 and guard_sh < 4:
+                caster["shield_cd"] += csc["interval"]
+                guard_sh += 1
+                for e2 in active_enemies:
+                    if (
+                        not e2.get("alive")
+                        or e2.get("dead")
+                        or e2.get("leaked")
+                        or e2 is caster
+                        or e2.get("circle_shield_cfg") is not None
+                        or str(e2.get("key", "")).startswith("enemy_10092_hlslp")
+                    ):
+                        continue
+                    if (
+                        math.hypot(e2["x"] - caster["x"], e2["y"] - caster["y"])
+                        <= csc["radius"] + 1e-6
+                    ):
+                        cap = float(e2["max_hp"]) * csc["max_rate"]
+                        cur_bar = float(e2.get("barrier_hp", 0.0) or 0.0)
+                        add_b = min(
+                            float(e2["max_hp"]) * csc["add_rate"],
+                            max(0.0, cap - cur_bar),
+                        )
+                        if add_b > 0:
+                            e2["barrier_hp"] = cur_bar + add_b
+
+        reveal_ranges = []
+        for ro in alive_ops:
+            if ro.dream_sleeping or ro.profession == "TOKEN":
+                continue
+            if ro.sk_active and "失去隐匿效果" in str(
+                ro.skill_profile.get("desc") or ""
+            ):
+                reveal_ranges.append(ro.current_range())
+        for e in spawns:
+            e["_revealed_now"] = (
+                bool(
+                    reveal_ranges
+                    and (int(round(e["x"])), int(round(e["y"])))
+                    in set().union(*reveal_ranges)
+                )
+                if reveal_ranges
+                else False
+            )
+
         if tick_hook is not None:
-            pre_dead = sum(1 for e in spawns if e["dead"])
+            pre_dead = sum(
+                1 for e in spawns if e["dead"] and e.get("count_in_total", True)
+            )
             hook_state.update(
                 {
                     "t": t,
@@ -2555,12 +3087,16 @@ def run_sim(
                 }
             )
             tick_hook(hook_state)
-            post_dead = sum(1 for e in spawns if e["dead"])
+            post_dead = sum(
+                1 for e in spawns if e["dead"] and e.get("count_in_total", True)
+            )
             if post_dead > pre_dead:
                 delta_kills = post_dead - pre_dead
                 kills += delta_kills
                 if ctx.kill_to_add_cost > 0:
-                    dp = min(99.0, dp + ctx.kill_to_add_cost * float(delta_kills))
+                    dp = min(
+                        cur_max_cost, dp + ctx.kill_to_add_cost * float(delta_kills)
+                    )
 
         # 即时消耗型关卡预置装置（如爆破装置）若未被 tick_hook 显式消耗，本帧结束后自动离场不占部署位
         for o in ops:
@@ -2674,7 +3210,7 @@ def run_sim(
                     if (int(round(e["x"])), int(round(e["y"]))) in rng
                 ]
                 if in_r:
-                    in_r.sort(key=lambda x: x["rem_dist"])
+                    in_r.sort(key=_target_sort_key)
                     max_t = max(1, sp["max_targets"]) if o.sk_active else 1
                     sc = sp["atk_scale"] if o.sk_active else 1.0
                     total_d = 0.0
@@ -2789,6 +3325,8 @@ def run_sim(
                 if (can_hit_air or (e["motion"] == "WALK" and e["levitate_t"] <= 0))
                 and (int(round(e["x"])), int(round(e["y"]))) in rng
             ]
+            if o.hook is not None:
+                in_r = o.hook.extend_targets(o, sim_rt, rng, in_r)
             if not in_r and not o.blocked:
                 continue
 
@@ -2821,20 +3359,26 @@ def run_sim(
                 if o.blocked:
                     tgts = list(o.blocked)
                 else:
-                    in_r.sort(key=lambda x: x["rem_dist"])
+                    in_r.sort(key=_target_sort_key)
                     tgts = in_r[: max(1, o.current_block())]
             elif o.sub_prof == "fastshot":
                 fly = [e for e in in_r if e["motion"] == "FLY"]
                 pool = fly if fly else in_r
-                pool.sort(key=lambda x: x["rem_dist"])
+                pool.sort(key=_target_sort_key)
                 t_cnt = max(1 + active_extra_t, active_max_t)
                 tgts = pool[:t_cnt]
             elif o.sub_prof == "longrange":
-                in_r.sort(key=lambda x: (x["def"], x["rem_dist"]))
+                in_r.sort(
+                    key=lambda x: (
+                        -float(x.get("taunt_level", 0.0) or 0.0),
+                        x["def"],
+                        x["rem_dist"],
+                    )
+                )
                 t_cnt = max(1 + active_extra_t, active_max_t)
                 tgts = in_r[:t_cnt]
             elif o.sub_prof == "chain":
-                in_r.sort(key=lambda x: x["rem_dist"])
+                in_r.sort(key=_target_sort_key)
                 t_cnt = max(3, active_max_t)
                 tgts = in_r[:t_cnt]
             else:
@@ -2842,11 +3386,11 @@ def run_sim(
                     tgts = [o.blocked[0]]
                 elif o.blocked and o.sub_prof != "lord":
                     rem = [e for e in in_r if e not in o.blocked]
-                    rem.sort(key=lambda x: x["rem_dist"])
+                    rem.sort(key=_target_sort_key)
                     t_cnt = max(1 + active_extra_t, active_max_t)
                     tgts = (list(o.blocked) + rem)[:t_cnt]
                 else:
-                    in_r.sort(key=lambda x: x["rem_dist"])
+                    in_r.sort(key=_target_sort_key)
                     t_cnt = max(1 + active_extra_t, active_max_t)
                     tgts = in_r[:t_cnt]
                     is_ranged_hit = (
@@ -2881,7 +3425,7 @@ def run_sim(
                                 strike_hits = sp["hits"]
                                 strike_atk_bonus = sp["next_attack_atk_mul"]
                                 if sp["on_hit_dp"] > 0:
-                                    dp = min(eff_max_cost, dp + sp["on_hit_dp"])
+                                    dp = min(cur_max_cost, dp + sp["on_hit_dp"])
                             elif o.skill_type == "AUTO":
                                 o.activate_skill()
                 if (
@@ -3011,7 +3555,12 @@ def run_sim(
         # Awake non-medic operators attack sleeping allies/traps in range to wake them up (act42side)
         if ctx.sleep_tiles:
             for o in alive_ops:
-                if o.dream_sleeping or o.profession == "MEDIC" or o.atk_cd > 1e-9:
+                if (
+                    o.dream_sleeping
+                    or o.profession in ("MEDIC", "TOKEN")
+                    or o.is_temp_blocker
+                    or o.atk_cd > 1e-9
+                ):
                     continue
                 if o.sbell_self_freeze_t > 0 or o.freeze_t > 0 or o.chant > 0:
                     continue
@@ -3034,6 +3583,16 @@ def run_sim(
                             ally.dream_sp += 1.0
                             woke = True
                             break
+                if not woke:
+                    for st in dream_statues:
+                        if (not st["woken"]) and (st["x"], st["y"]) in rng:
+                            st["sp"] += 1.0
+                            woke = True
+                            if st["sp"] >= st["max_sp"] - 1e-9:
+                                st["woken"] = True
+                                st["grant_t"] = t + 0.53
+                                st["exit_t"] = t + 1.03
+                            break
                 if woke:
                     o.atk_cd = o.eff_bat() / (o.eff_aspd(alive_ops) / 100.0)
 
@@ -3046,22 +3605,30 @@ def run_sim(
                     if e in e["blocked_by"].blocked:
                         e["blocked_by"].blocked.remove(e)
                     e["blocked_by"] = None
-                kills += 1
+                kills += 1 if e.get("count_in_total", True) else 0
                 if ctx.kill_to_add_cost > 0:
-                    dp = min(99.0, dp + ctx.kill_to_add_cost)
+                    dp = min(cur_max_cost, dp + ctx.kill_to_add_cost)
                 _on_enemy_killed(e, alive_ops, t)
 
         # Enemy attacks
         visible_enemies = [
             e
             for e in spawns
-            if e["alive"] and not e["hidden"] and not e["dead"] and not e["leaked"]
+            if e["alive"]
+            and not e["hidden"]
+            and not e["dead"]
+            and not e["leaked"]
+            and _op_targetable(e)
         ]
         alive_ops = [o for o in ops if o.alive]
         for e in visible_enemies:
             if e.get("sniping_reload_t", 0.0) > 0:
                 continue
-            # ForeverEnhance (圣堂剑士: consume 1 ammo every 6s for permanent +20% ATK & +20% SPD)
+            if e.get("snipe_state") is not None and (
+                e["snipe_state"]["ammo"] <= 0 or e["snipe_state"]["load_rem"] > 0
+            ):
+                continue
+            # ForeverEnhance (圣堂剑士: 按技能间隔消耗弹药永久叠加 ATK/SPD，倍率读取黑板 atk_add/move_speed_add)
             if e.get("enhance_cfg") and e["enhance_stacks"] < e["enhance_cfg"]["ammo"]:
                 e["enhance_timer"] += dt
                 if e["enhance_timer"] >= e["enhance_cfg"]["interval"] - 1e-9:
@@ -3220,6 +3787,27 @@ def run_sim(
             e["atk_cd"] = max(0.0, e["atk_cd"] - dt)
             if e["atk_cd"] > 1e-9:
                 continue
+            if e.get("prioritize_statues"):
+                st_cands = [
+                    st
+                    for st in dream_statues
+                    if (not st["woken"])
+                    and (not st["gone"])
+                    and math.hypot(e["x"] - st["x"], e["y"] - st["y"])
+                    <= max(1.5, e.get("range_r", 1.5)) + 1e-6
+                ]
+                if st_cands:
+                    st0 = min(
+                        st_cands,
+                        key=lambda s: math.hypot(e["x"] - s["x"], e["y"] - s["y"]),
+                    )
+                    st0["sp"] += 1.0
+                    if st0["sp"] >= st0["max_sp"] - 1e-9:
+                        st0["woken"] = True
+                        st0["grant_t"] = t + 0.53
+                        st0["exit_t"] = t + 1.03
+                    e["atk_cd"] = e["bat"] / (e_aspd / 100.0)
+                    continue
             targets = []
             if e["blocked_by"] is not None and e["blocked_by"].alive:
                 targets = [e["blocked_by"]]
@@ -3228,6 +3816,12 @@ def run_sim(
                     o
                     for o in alive_ops
                     if math.hypot(e["x"] - o.x, e["y"] - o.y) <= e["range_r"] + 1e-6
+                    and not (
+                        e.get("no_air_attack")
+                        and o.is_flying()
+                        and not o.dream_sleeping
+                    )
+                    and not getattr(o, "is_temp_blocker", False)
                 ]
                 cands.sort(key=lambda x: x.deploy_order, reverse=True)
                 targets = cands[: max(1, int(e.get("multi_target", 1)))]
@@ -3325,13 +3919,20 @@ def run_sim(
                             else 1.0
                         )
                         eff_dmg_atk = dmg_atk * _ice_mul
-                        tgt_op.take_damage(
+                        dealt_dmg = tgt_op.take_damage(
                             eff_dmg_atk,
                             e["dmg_type"],
                             alive_ops,
                             attacker=att,
                             reflect_ranged=reflect_ranged,
                         )
+                        if (
+                            dealt_dmg > 0
+                            and e.get("dp_steal", 0.0) > 0
+                            and tgt_op.profession not in ("TOKEN", "TRAP")
+                            and not getattr(tgt_op, "is_temp_blocker", False)
+                        ):
+                            dp = max(0.0, dp - e["dp_steal"])
                         cold_cfg = e.get("cold_attack_cfg")
                         if tgt_op.alive and cold_cfg:
                             e["_atk_cnt"] = e.get("_atk_cnt", 0) + 1
@@ -3350,8 +3951,10 @@ def run_sim(
                                 be["blocked_by"] = None
                             tgt_op.blocked = []
                 e["atk_cd"] = e["bat"] / (e_aspd / 100.0)
-                if e.get("sniping_cfg") is not None:
-                    e["sniping_reload_t"] = e["sniping_cfg"]["reload"]
+                if e.get("snipe_state") is not None:
+                    e["snipe_state"]["ammo"] = max(0, e["snipe_state"]["ammo"] - 1)
+                    e["snipe_state"]["since_fire"] = 0.0
+                    e["atk_cd"] = 0.5
                 if e["hp"] <= 0 and not e["dead"]:
                     e["dead"] = True
                     e["alive"] = False
@@ -3359,9 +3962,9 @@ def run_sim(
                         if e in e["blocked_by"].blocked:
                             e["blocked_by"].blocked.remove(e)
                         e["blocked_by"] = None
-                    kills += 1
+                    kills += 1 if e.get("count_in_total", True) else 0
                     if ctx.kill_to_add_cost > 0:
-                        dp = min(99.0, dp + ctx.kill_to_add_cost)
+                        dp = min(cur_max_cost, dp + ctx.kill_to_add_cost)
                     _on_enemy_killed(e, alive_ops, t)
 
         if kills + leaks == total_enemies:
@@ -3377,7 +3980,13 @@ def run_sim(
         "leaks": leaks,
         "life": life,
         "leaked_list": leaked_list,
-        "deaths": deaths,
+        "deaths": [
+            d
+            for d in deaths
+            if not any(
+                o.name == d[1] and (o.is_summon_token or o.is_temp_blocker) for o in ops
+            )
+        ],
         "all_actions_done": (act_idx == len(actions)),
         "action_log": action_log,
         "extra": hook_state["extra"],
@@ -3396,6 +4005,8 @@ def run_sim(
                 "ego": o.hsgma_ego_triggered,
                 "sbell_rev": o.sbell_revive_used,
                 "sim_mode": o.sim_mode,
+                "is_summon_token": o.is_summon_token,
+                "is_temp_blocker": o.is_temp_blocker,
             }
             for o in ops
         ],
@@ -3459,12 +4070,18 @@ def run_stress_matrix(
                         prefer_right=pr,
                         max_t=max_t,
                     )
+                    real_stats = [
+                        st
+                        for st in r["op_stats"]
+                        if not st.get("is_summon_token")
+                        and not st.get("is_temp_blocker")
+                    ]
                     min_st = (
-                        min(r["op_stats"], key=lambda x: x["min_pct"])
-                        if r["op_stats"]
+                        min(real_stats, key=lambda x: x["min_pct"])
+                        if real_stats
                         else {"min_pct": 100.0, "name": "-"}
                     )
-                    rev = any(st["sbell_rev"] or st["ego"] for st in r["op_stats"])
+                    rev = any(st["sbell_rev"] or st["ego"] for st in real_stats)
                     ok = (
                         r["kills"] == r["total"]
                         and r["leaks"] == 0

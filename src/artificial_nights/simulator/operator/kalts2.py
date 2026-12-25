@@ -26,16 +26,31 @@ class Kalts2Hook(OperatorHook):
             hot_dur = op._talent_bb("buff_duration", 30.0)
             base_hot = op._talent_bb("hp_recovery_per_sec", 50.0)
             rhodes_mul = op._talent_bb("rhodes_bonus", 2.0)
+            # 每次新的「进入范围」判定都重新赋予一次护盾（最高1层）与 HoT（刷新持续时间，不叠加）
+            inside_ids = getattr(op, "_kalts2_inside_ids", None)
+            if inside_ids is None:
+                inside_ids = set()
+                op._kalts2_inside_ids = inside_ids
+            now_ids = set()
             for ally in sim.alive_ops:
-                if ally is not op and ally.pos in kr and not ally.kalts2_hot_applied:
-                    ally.kalts2_hot_applied = True
-                    ally.shields += 1
-                    ally.kalts2_hot_t = hot_dur
-                    ally.kalts2_hot_rate = (
-                        base_hot * rhodes_mul
-                        if is_rhodes_island(ally.data)
-                        else base_hot
-                    )
+                if (
+                    ally is not op
+                    and ally.pos in kr
+                    and not ally.dream_sleeping
+                    and ally.profession != "TOKEN"
+                    and not getattr(ally, "is_temp_blocker", False)
+                ):
+                    now_ids.add(id(ally))
+                    if id(ally) not in inside_ids:
+                        ally.shields = max(ally.shields, 1)
+                        ally.kalts2_hot_t = hot_dur
+                        ally.kalts2_hot_rate = (
+                            base_hot * rhodes_mul
+                            if is_rhodes_island(ally.data)
+                            else base_hot
+                        )
+            inside_ids.clear()
+            inside_ids.update(now_ids)
 
     def custom_attack(self, op, sim, rng, atk_val, interval):
         if not (op.skill_idx == 2 and op.sk_active):

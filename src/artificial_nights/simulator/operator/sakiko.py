@@ -19,6 +19,8 @@ class SakikoHook(OperatorHook):
         return "char_4182_oblvns"
 
     def modify_atk_mul(self, op, ops_alive):
+        # S2「钢琴（初始）」是携带技能即生效的初始形态被动（PRTS/AGENTS 均按 skill_usage=0 保持初始钢琴），
+        # 切勿误加 op.sk_active 判断，否则未开技能保持钢琴形态时会丢失 +ATK。
         if op.skill_idx == 2:
             return float(op.bb.get("attack@atk", 0.75))
         return 0.0

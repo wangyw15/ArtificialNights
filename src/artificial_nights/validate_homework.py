@@ -10,7 +10,7 @@ Step 4 通用 MAA 作业静态合规校验工具（可复用）：
   6. 操作序列与地图校验（提供 --stage-dir 或 --level / --cm-level，或启用 --auto-stage 自动定位 temp/homework/<关卡名称>）：
      - 自动从 meta.json 动态识别关卡全部 predefines.tokenCards / tokenInsts（无硬编码装置名单）
      - 合法 type/direction、坐标在边界内、buildableType 与干员/装置 position 匹配、避开突袭 global_forbid_location 禁格
-     - 无重复部署/重叠占位、同屏人数不超过普通与突袭双上限
+     - 无重复部署/重叠占位、支持干员自带召唤物（summon_token_meta）Deploy，同屏人数校核初始部署上限及雕像等机制的理论加成上限
      - 撤退对象必在场、费用条件不建议三位数（>=100）、结尾为 SkillDaemon
 """
 
@@ -345,6 +345,48 @@ def validate_one(
     rows = len(grid) if grid else None
     cols = len(grid[0]) if grid else None
     strict_limit = min((lim for _, lim in char_limits), default=None)
+    # 统计可通过装置/圣徒像等唤醒提升部署上限的机制，给出理论可达最大上限
+    extra_limit_total = 0
+    if lv:
+        for inst in resolve_stage_token_insts(lv, stage_meta):
+            unit = inst.get("unit") or {}
+            for tal in unit.get("talents") or []:
+                for bb in tal.get("blackboard") or []:
+                    if (
+                        bb.get("key") == "value"
+                        and bb.get("value") is not None
+                        and (
+                            inst.get("key") == "trap_235_hlnpcm"
+                            or (
+                                "部署" in str(tal.get("desc") or "")
+                                and (
+                                    "上限" in str(tal.get("desc") or "")
+                                    or "单位数" in str(tal.get("desc") or "")
+                                )
+                            )
+                        )
+                    ):
+                        v = int(round(float(bb["value"])))
+                        if v > 0:
+                            extra_limit_total += v
+    max_char_limit = (
+        (strict_limit + extra_limit_total) if strict_limit is not None else None
+    )
+    has_dynamic_limit = extra_limit_total > 0
+    limit_warned = False
+    # 编队成员（含组内）可部署的干员自带召唤物名称 -> {position, ...}
+    allowed_summon_tokens = {}
+    cand_owner_names = set(oper_names)
+    for grp in groups if isinstance(groups, list) else []:
+        if isinstance(grp, dict):
+            for go in grp.get("opers") or []:
+                if isinstance(go, dict) and go.get("name"):
+                    cand_owner_names.add(go["name"])
+    for onm in cand_owner_names:
+        for tname_s, tmeta_s in (
+            (ops_full.get(onm) or {}).get("summon_token_meta", {}).items()
+        ):
+            allowed_summon_tokens.setdefault(tname_s, tmeta_s)
 
     # Dynamically parse global_forbid_location runes (both string and int difficultyMask)
     diff = hw.get("difficulty", 3)
@@ -437,6 +479,7 @@ def validate_one(
         if t in ("Deploy", "部署"):
             nm = act.get("name")
             is_stage_token = False
+            is_summon_tok = False
             token_meta = None
             if nm in stage_token_cards:
                 is_stage_token = True
@@ -448,7 +491,19 @@ def validate_one(
                 is_stage_token = True
                 token_meta = stage_meta_by_name[nm]
 
-            if not is_stage_token and nm not in oper_names and nm not in group_names:
+            if (
+                nm in allowed_summon_tokens
+                and nm not in oper_names
+                and nm not in group_names
+            ):
+                is_summon_tok = True
+                token_meta = allowed_summon_tokens[nm]
+            if (
+                not is_stage_token
+                and not is_summon_tok
+                and nm not in oper_names
+                and nm not in group_names
+            ):
                 hint = (
                     " (stage has tokenCards without meta.json; re-run data/extract.py --stage)"
                     if has_unresolved_token_cards
@@ -467,7 +522,7 @@ def validate_one(
                 pos_req = None
                 if nm in ops_full:
                     pos_req = ops_full[nm]["position"]
-                elif is_stage_token and token_meta:
+                elif (is_stage_token or is_summon_tok) and token_meta:
                     pos_req = token_meta.get("position")
                 if not (0 <= x < cols and 0 <= y < rows):
                     errors.append(
@@ -493,10 +548,12 @@ def validate_one(
                 errors.append(
                     f"Action {idx}: ({x},{y}) already occupied by {occupied[(x, y)]}"
                 )
-            if is_stage_token and token_meta:
+            if is_stage_token or is_summon_tok:
                 token_card_used[nm] = token_card_used.get(nm, 0) + 1
-                init_cnt = int(token_meta.get("initial_cnt", 0) or 0)
-                if init_cnt > 0 and token_card_used[nm] > init_cnt:
+                init_cnt = (
+                    int(token_meta.get("initial_cnt", 0) or 0) if is_stage_token else 0
+                )
+                if is_stage_token and init_cnt > 0 and token_card_used[nm] > init_cnt:
                     errors.append(
                         f"Action {idx}: stage tokenCard {nm!r} deployed {token_card_used[nm]} times "
                         f"(initialCnt={init_cnt})"
@@ -505,9 +562,21 @@ def validate_one(
                     on_field[f"{nm}#{token_card_used[nm]}"] = (x, y)
                     occupied[(x, y)] = nm
                     max_on_field = max(max_on_field, len(on_field))
-                    if strict_limit is not None and len(on_field) > strict_limit:
+                    if strict_limit is not None and len(on_field) > (
+                        max_char_limit or strict_limit
+                    ):
                         errors.append(
-                            f"Action {idx}: on-field count {len(on_field)} exceeds limit {strict_limit} ({char_limits})"
+                            f"Action {idx}: on-field count {len(on_field)} exceeds max possible limit {max_char_limit} ({char_limits}, +{extra_limit_total} bonus)"
+                        )
+                    elif (
+                        strict_limit is not None
+                        and len(on_field) > strict_limit
+                        and has_dynamic_limit
+                        and not limit_warned
+                    ):
+                        limit_warned = True
+                        warnings.append(
+                            f"Stage has +{extra_limit_total} deploy-limit bonus (e.g. statues): field count exceeding initial limit {strict_limit} is allowed only if bonus units are woken in time (checked statically up to {max_char_limit})"
                         )
             else:
                 if nm in on_field:
@@ -517,9 +586,21 @@ def validate_one(
                 on_field[nm] = (x, y)
                 occupied[(x, y)] = nm
                 max_on_field = max(max_on_field, len(on_field))
-                if strict_limit is not None and len(on_field) > strict_limit:
+                if strict_limit is not None and len(on_field) > (
+                    max_char_limit or strict_limit
+                ):
                     errors.append(
-                        f"Action {idx}: on-field count {len(on_field)} exceeds limit {strict_limit} ({char_limits})"
+                        f"Action {idx}: on-field count {len(on_field)} exceeds max possible limit {max_char_limit} ({char_limits}, +{extra_limit_total} bonus)"
+                    )
+                elif (
+                    strict_limit is not None
+                    and len(on_field) > strict_limit
+                    and has_dynamic_limit
+                    and not limit_warned
+                ):
+                    limit_warned = True
+                    warnings.append(
+                        f"Stage has +{extra_limit_total} deploy-limit bonus (e.g. statues): field count exceeding initial limit {strict_limit} is allowed only if bonus units are woken in time (checked statically up to {max_char_limit})"
                     )
         elif t in ("Skill", "技能"):
             nm = act.get("name")
